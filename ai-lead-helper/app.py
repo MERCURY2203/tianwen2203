@@ -1,10 +1,10 @@
 """AI 獲客助手：本地網頁界面。運行後在瀏覽器打開 http://127.0.0.1:5000"""
-import os, sys, json, socket, threading, time, traceback, webbrowser
+import os, sys, json, hashlib, socket, threading, time, traceback, webbrowser
 from flask import Flask, request, jsonify, Response
 
 import db, crawler
 
-VERSION = "2.1"
+VERSION = "2.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
@@ -125,12 +125,17 @@ def login():
     return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
 
 
+def profile_id(cfg):
+    """每份客戶說明書的編號：內容一改，編號就變，舊的搜索詞和例子不再混用。"""
+    return hashlib.sha1(" ".join(cfg.get("desc", "").split()).encode()).hexdigest()[:12]
+
+
 def make_ai(cfg):
     ai = {"desc": cfg["desc"], "key": cfg["api_key"], "model": cfg["model"],
           "min_score": cfg["min_score"], "categories": cfg.get("categories") or [],
-          "examples": ([], [])}
+          "examples": ([], []), "profile": profile_id(cfg)}
     if cfg.get("learn"):
-        ai["examples"] = db.get_examples(12)
+        ai["examples"] = db.get_examples(ai["profile"], 12)
     return ai
 
 
@@ -181,13 +186,13 @@ def reclassify():
 
 @app.get("/api/feedback")
 def feedback():
-    g, b = db.feedback_counts()
+    g, b = db.feedback_counts(profile_id(load_cfg()))
     return jsonify(good=g, bad=b)
 
 
 @app.post("/api/feedback/clear")
 def feedback_clear():
-    db.clear_feedback()
+    db.clear_feedback(profile_id(load_cfg()))
     return jsonify(ok=True)
 
 
@@ -214,6 +219,8 @@ def start():
     ai = make_ai(cfg)
 
     def task():
+        first = " ".join(cfg["desc"].split())[:60]
+        log(f"使用的客戶說明書：{first}…")
         if cfg.get("learn"):
             g, bd = ai["examples"]
             log(f"已開啟「從標記中學習」：參考 {len(g)} 個好例子、{len(bd)} 個壞例子。")
@@ -230,13 +237,19 @@ def start():
 
 @app.get("/api/keywords")
 def keywords():
-    return jsonify(db.keyword_table())
+    return jsonify(db.keyword_table(profile_id(load_cfg())))
 
 
 @app.post("/api/keywords/reset")
 def keywords_reset():
-    db.clear_bad_keywords()
+    db.clear_bad_keywords(profile_id(load_cfg()))
     return jsonify(ok=True)
+
+
+@app.post("/api/profile/clear_old")
+def clear_old():
+    k, f = db.clear_old_profiles(profile_id(load_cfg()))
+    return jsonify(ok=True, msg=f"已刪除舊說明書的 {k} 個搜索詞記錄、{f} 個學習例子")
 
 
 @app.post("/api/stop")
@@ -264,7 +277,8 @@ def update_lead(lid):
     lead = db.get_lead(lid)
     if lead and action in ("contacted", "bad"):
         # 記下好/壞例子（只存評論文字），開啟「學習」時給 AI 參考
-        db.add_feedback("good" if action == "contacted" else "bad", lead["content"], lead["post_title"])
+        db.add_feedback("good" if action == "contacted" else "bad", lead["content"], lead["post_title"],
+                        profile_id(load_cfg()))
     if action in ("delete", "bad"):
         db.delete_lead(lid)
     elif action in ("contacted", "rejected", "new"):

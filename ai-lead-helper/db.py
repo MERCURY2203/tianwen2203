@@ -24,14 +24,24 @@ def init():
         cols = [r[1] for r in c.execute("PRAGMA table_info(leads)")]
         if "category" not in cols:
             c.execute("ALTER TABLE leads ADD COLUMN category TEXT")
-        # 你標記的好/壞例子（只存評論文字，用來讓 AI 學習）
+        # 你標記的好/壞例子（只存評論文字，用來讓 AI 學習）；profile = 屬於哪一份客戶說明書
         c.execute("""CREATE TABLE IF NOT EXISTS feedback(
             id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, content TEXT, post_title TEXT,
-            created_at INTEGER)""")
-        # 每個搜索詞的成效，用來決定下次先搜哪些、跳過哪些
+            created_at INTEGER, profile TEXT DEFAULT '')""")
+        if "profile" not in [r[1] for r in c.execute("PRAGMA table_info(feedback)")]:
+            c.execute("ALTER TABLE feedback ADD COLUMN profile TEXT DEFAULT ''")
+        # 每個搜索詞的成效（每份客戶說明書各記各的）
+        kcols = [r[1] for r in c.execute("PRAGMA table_info(keywords)")]
+        if kcols and "profile" not in kcols:
+            c.execute("ALTER TABLE keywords RENAME TO keywords_v20")
         c.execute("""CREATE TABLE IF NOT EXISTS keywords(
-            platform TEXT, keyword TEXT, runs INTEGER DEFAULT 0, leads INTEGER DEFAULT 0,
-            last_run INTEGER, PRIMARY KEY(platform, keyword))""")
+            profile TEXT, platform TEXT, keyword TEXT, runs INTEGER DEFAULT 0, leads INTEGER DEFAULT 0,
+            last_run INTEGER, PRIMARY KEY(profile, platform, keyword))""")
+        if kcols and "profile" not in kcols:
+            # 舊記錄歸到「舊說明書」，不會再影響新說明書
+            c.execute("""INSERT INTO keywords(profile,platform,keyword,runs,leads,last_run)
+                SELECT '', platform, keyword, runs, leads, last_run FROM keywords_v20""")
+            c.execute("DROP TABLE keywords_v20")
         # 拒絕名單只存加密後的帳號編號，不存其他資料
         c.execute("""CREATE TABLE IF NOT EXISTS rejected(
             user_hash TEXT PRIMARY KEY, created_at INTEGER)""")
@@ -81,34 +91,35 @@ def get_lead(lead_id):
         return dict(r) if r else None
 
 
-def add_feedback(kind, content, post_title):
+def add_feedback(kind, content, post_title, profile):
     with conn() as c:
-        c.execute("INSERT INTO feedback(kind,content,post_title,created_at) VALUES(?,?,?,?)",
-                  (kind, content, post_title, int(time.time())))
+        c.execute("INSERT INTO feedback(kind,content,post_title,created_at,profile) VALUES(?,?,?,?,?)",
+                  (kind, content, post_title, int(time.time()), profile))
         # 每種只留最近 200 條
         c.execute("""DELETE FROM feedback WHERE kind=? AND id NOT IN
             (SELECT id FROM feedback WHERE kind=? ORDER BY id DESC LIMIT 200)""", (kind, kind))
 
 
-def get_examples(n=12):
+def get_examples(profile, n=12):
     with conn() as c:
         good = [r["content"] for r in c.execute(
-            "SELECT content FROM feedback WHERE kind='good' ORDER BY id DESC LIMIT ?", (n,))]
+            "SELECT content FROM feedback WHERE kind='good' AND profile=? ORDER BY id DESC LIMIT ?", (profile, n))]
         bad = [r["content"] for r in c.execute(
-            "SELECT content FROM feedback WHERE kind='bad' ORDER BY id DESC LIMIT ?", (n,))]
+            "SELECT content FROM feedback WHERE kind='bad' AND profile=? ORDER BY id DESC LIMIT ?", (profile, n))]
     return good, bad
 
 
-def feedback_counts():
+def feedback_counts(profile):
     with conn() as c:
-        rows = c.execute("SELECT kind, COUNT(*) n FROM feedback GROUP BY kind").fetchall()
+        rows = c.execute("SELECT kind, COUNT(*) n FROM feedback WHERE profile=? GROUP BY kind",
+                         (profile,)).fetchall()
     d = {r["kind"]: r["n"] for r in rows}
     return d.get("good", 0), d.get("bad", 0)
 
 
-def clear_feedback():
+def clear_feedback(profile):
     with conn() as c:
-        c.execute("DELETE FROM feedback")
+        c.execute("DELETE FROM feedback WHERE profile=?", (profile,))
 
 
 def get_leads(status):
@@ -154,29 +165,37 @@ def cleanup(keep_days):
     return n
 
 
-def record_keyword(platform, keyword, leads):
+def record_keyword(platform, keyword, leads, profile):
     with conn() as c:
-        c.execute("""INSERT INTO keywords(platform,keyword,runs,leads,last_run) VALUES(?,?,1,?,?)
-            ON CONFLICT(platform,keyword) DO UPDATE SET runs=runs+1, leads=leads+excluded.leads,
-            last_run=excluded.last_run""", (platform, keyword, leads, int(time.time())))
+        c.execute("""INSERT INTO keywords(profile,platform,keyword,runs,leads,last_run) VALUES(?,?,?,1,?,?)
+            ON CONFLICT(profile,platform,keyword) DO UPDATE SET runs=runs+1, leads=leads+excluded.leads,
+            last_run=excluded.last_run""", (profile, platform, keyword, leads, int(time.time())))
 
 
-def keyword_history(platform):
-    """返回 (有效詞, 無效詞)。無效 = 跑過但從沒找到人。"""
+def keyword_history(platform, profile):
+    """只看這一份客戶說明書的記錄。返回 (有效詞, 無效詞)。"""
     with conn() as c:
-        rows = c.execute("SELECT keyword,runs,leads FROM keywords WHERE platform=? "
-                         "ORDER BY leads*1.0/runs DESC", (platform,)).fetchall()
+        rows = c.execute("SELECT keyword,runs,leads FROM keywords WHERE platform=? AND profile=? "
+                         "ORDER BY leads*1.0/runs DESC", (platform, profile)).fetchall()
     good = [r["keyword"] for r in rows if r["leads"] > 0]
     bad = [r["keyword"] for r in rows if r["leads"] == 0]
     return good, bad
 
 
-def keyword_table():
+def keyword_table(profile):
     with conn() as c:
         return [dict(r) for r in c.execute(
-            "SELECT * FROM keywords ORDER BY leads DESC, last_run DESC LIMIT 200")]
+            "SELECT * FROM keywords WHERE profile=? ORDER BY leads DESC, last_run DESC LIMIT 200", (profile,))]
 
 
-def clear_bad_keywords():
+def clear_bad_keywords(profile):
     with conn() as c:
-        c.execute("DELETE FROM keywords WHERE leads=0")
+        c.execute("DELETE FROM keywords WHERE leads=0 AND profile=?", (profile,))
+
+
+def clear_old_profiles(profile):
+    """刪除其他（舊）說明書的搜索詞和學習例子。"""
+    with conn() as c:
+        a = c.execute("DELETE FROM keywords WHERE profile<>?", (profile,)).rowcount
+        b = c.execute("DELETE FROM feedback WHERE profile<>?", (profile,)).rowcount
+    return a, b
