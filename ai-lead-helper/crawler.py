@@ -98,6 +98,15 @@ def douyin_parse_search(url, data):
     return out
 
 
+def _douyin_account(u):
+    """抖音號：優先用自定義的，沒有就用數字號；都沒有返回空。"""
+    for k in ("unique_id", "short_id"):
+        v = str(u.get(k) or "").strip()
+        if v and v != "0":
+            return v
+    return ""
+
+
 def douyin_parse_comments(url, data, post):
     out = []
     if "/aweme/v1/web/comment/list/" not in url or "reply" in url or not isinstance(data, dict):
@@ -110,6 +119,7 @@ def douyin_parse_comments(url, data, post):
         out.append({
             "comment_id": str(c["cid"]), "user_id": uid,
             "nickname": u.get("nickname", ""),
+            "account": _douyin_account(u),  # 抖音號
             "user_url": f"https://www.douyin.com/user/{u.get('sec_uid')}" if u.get("sec_uid") else "",
             "content": c.get("text", ""), "ip_location": c.get("ip_label", ""),
             "comment_time": int(c.get("create_time") or 0),
@@ -165,6 +175,7 @@ def xhs_parse_comments(url, data, post):
             t //= 1000
         out.append({
             "comment_id": str(c["id"]), "user_id": uid, "nickname": u.get("nickname", ""),
+            "account": str(u.get("red_id") or ""),  # 小紅書號（數據裡有才有）
             "user_url": f"https://www.xiaohongshu.com/user/profile/{uid}",
             "content": c.get("content", ""), "ip_location": c.get("ip_location", ""),
             "comment_time": t,

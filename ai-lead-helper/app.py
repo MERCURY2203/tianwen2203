@@ -1,10 +1,10 @@
 """AI 獲客助手：本地網頁界面。運行後在瀏覽器打開 http://127.0.0.1:5000"""
 import os, sys, json, hashlib, socket, threading, time, traceback, webbrowser
-from flask import Flask, request, jsonify, Response
+from flask import Flask, request, jsonify, Response, send_file
 
 import db, crawler
 
-VERSION = "2.3"
+VERSION = "2.4"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
@@ -261,6 +261,30 @@ def leads():
     all_n, groups = db.lead_groups(status)
     return jsonify(items=items, total=total, all=all_n, groups=groups, page=page,
                    pages=max(1, -(-total // size)), current=profile_id(load_cfg()))
+
+
+@app.get("/api/export")
+def export():
+    import exporter
+    g = request.args.get
+    status = g("status", "new")
+    profile = g("profile") or None
+    ids = [int(i) for i in (g("ids") or "").split(",") if i.isdigit()]
+    leads = db.leads_for_export(status, profile, (g("q") or "").strip(), ids or None)
+    if not leads:
+        return fail("沒有可以匯出的客戶")
+    if ids:
+        title = f"已勾選的{len(leads)}位客戶"
+    elif profile and profile != "__none__":
+        title = leads[0].get("profile_name") or "客戶名單"
+    elif profile == "__none__":
+        title = "舊資料"
+    else:
+        title = "全部畫像"
+    safe = "".join(ch for ch in title if ch.isalnum() or ch in " _-")[:30].strip() or "客戶名單"
+    name = f"客戶名單_{safe}_{time.strftime('%Y%m%d_%H%M')}.xlsx"
+    return send_file(exporter.build(leads, title), as_attachment=True, download_name=name,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.post("/api/leads/batch")
