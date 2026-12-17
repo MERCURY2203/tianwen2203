@@ -2,14 +2,16 @@
 import os, sys, json, hashlib, socket, threading, time, traceback, webbrowser
 from flask import Flask, request, jsonify, Response, send_file
 
-import db, crawler
+import db, crawler, i18n
+from i18n import T
 
-VERSION = "2.4"
+VERSION = "3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
 DEFAULT = {"api_key": "", "model": "deepseek-chat", "desc": "", "min_score": 70, "keep_days": 30,
-           "min_comments": 3, "profile_name": "", "learn": False}
+           "min_comments": 3, "profile_name": "", "learn": False,
+           "lang": "zh-Hant", "opener_lang": "comment"}
 
 app = Flask(__name__)
 job = {"running": False, "name": "", "logs": [], "stop": False, "started": 0}
@@ -24,6 +26,7 @@ def load_cfg():
                 cfg.update(json.load(f))
         except Exception:
             pass
+    i18n.set_lang(cfg.get("lang"))
     return cfg
 
 
@@ -48,7 +51,7 @@ def run_job(name, fn):
         try:
             fn()
         except Exception as e:
-            log(f"出錯了：{e}")
+            log(T("出錯了：{err}", err=e))
             try:
                 with open(LOGFILE, "a", encoding="utf-8") as f:
                     f.write(traceback.format_exc() + "\n")
@@ -70,8 +73,8 @@ def on_error(e):
     from werkzeug.exceptions import HTTPException
     if isinstance(e, HTTPException):
         return e
-    log(f"程序內部錯誤：{e}")
-    return fail(f"程序出錯：{e}", 500)
+    log(T("程序內部錯誤：{err}", err=e))
+    return fail(T("程序出錯：{err}", err=e), 500)
 
 
 # 不讓瀏覽器緩存舊頁面（更新程序後馬上生效）
@@ -87,8 +90,10 @@ def body():
 
 @app.get("/")
 def index():
+    lang = load_cfg()["lang"]
     with open(os.path.join(BASE, "ui.html"), encoding="utf-8") as f:
-        return Response(f.read().replace("{{VERSION}}", VERSION), mimetype="text/html")
+        html = f.read().replace("{{VERSION}}", VERSION).replace("{{LANG}}", lang)
+    return Response(i18n.translate_html(html, lang), mimetype="text/html")
 
 
 @app.get("/api/settings")
@@ -107,10 +112,13 @@ def save_settings():
         cfg["min_comments"] = max(0, int(float(cfg["min_comments"])))
         cfg["learn"] = bool(cfg["learn"])
         cfg["profile_name"] = str(cfg.get("profile_name") or "").strip()[:20]
+        cfg["lang"] = cfg["lang"] if cfg.get("lang") in i18n.LANGS else "zh-Hant"
+        cfg["opener_lang"] = "ui" if cfg.get("opener_lang") == "ui" else "comment"
     except (TypeError, ValueError):
-        return fail("最低分數和保存天數要填數字")
+        return fail(T("最低分數和保存天數要填數字"))
     with open(CONFIG, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
+    i18n.set_lang(cfg["lang"])
     if cfg["desc"].strip():
         db.upsert_profile(profile_id(cfg), profile_name(cfg))
     return jsonify(ok=True)
@@ -120,9 +128,9 @@ def save_settings():
 def login():
     platform = body().get("platform")
     if platform not in crawler.PLATFORMS:
-        return fail("請選擇平台")
-    ok = run_job("登入", lambda: crawler.login(platform, log, lambda: job["stop"]))
-    return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
+        return fail(T("請選擇平台"))
+    ok = run_job(T("登入"), lambda: crawler.login(platform, log, lambda: job["stop"]))
+    return jsonify(ok=True) if ok else fail(T("正在{name}，請等它完成或先按「停止」", name=job["name"]))
 
 
 def profile_id(cfg):
@@ -135,13 +143,13 @@ def profile_name(cfg):
     if cfg.get("profile_name"):
         return cfg["profile_name"]
     t = " ".join(cfg.get("desc", "").replace("【我賣什麼】", "").split())
-    return (t[:12] + "…") if len(t) > 12 else (t or "未命名畫像")
+    return (t[:12] + "…") if len(t) > 12 else (t or T("未命名畫像"))
 
 
 def make_ai(cfg):
     ai = {"desc": cfg["desc"], "key": cfg["api_key"], "model": cfg["model"],
           "min_score": cfg["min_score"],
-          "examples": ([], []), "profile": profile_id(cfg)}
+          "examples": ([], []), "profile": profile_id(cfg), "opener_lang": cfg.get("opener_lang", "comment")}
     if cfg.get("learn"):
         ai["examples"] = db.get_examples(ai["profile"], 12)
     return ai
@@ -154,15 +162,15 @@ def polish():
     text = str(b.get("text", "")).strip()
     key = str(b.get("api_key") or cfg["api_key"]).strip()
     if not text:
-        return fail("請先用自己的話寫一下你想找什麼客戶")
+        return fail(T("請先用自己的話寫一下你想找什麼客戶"))
     if not key:
-        return fail("請先填寫 DeepSeek API Key")
+        return fail(T("請先填寫 DeepSeek API Key"))
     try:
         r = scorer.polish({"key": key, "model": cfg["model"]}, text)
     except Exception as e:
-        return fail(f"AI 潤色失敗：{e}")
+        return fail(T("AI 潤色失敗：{err}", err=e))
     if not r["template"]:
-        return fail("AI 沒有返回內容，請再試一次")
+        return fail(T("AI 沒有返回內容，請再試一次"))
     return jsonify(ok=True, **r)
 
 
@@ -183,38 +191,38 @@ def start():
     b = body()
     cfg = load_cfg()
     if not cfg["api_key"] or not cfg["desc"].strip():
-        return fail("請先到「設定」填寫 DeepSeek API Key 和目標客戶描述，並按「保存設定」")
+        return fail(T("請先到「設定」填寫 DeepSeek API Key 和目標客戶描述，並按「保存設定」"))
     platform = b.get("platform")
     if platform not in crawler.PLATFORMS:
-        return fail("請選擇平台")
+        return fail(T("請選擇平台"))
     seeds = [k.strip() for k in str(b.get("keywords", "")).replace("，", ",").replace("、", ",").split(",")
              if k.strip()]
     try:
         days = float(b.get("days", 3))
         target = int(float(b.get("target", 50)))
     except (TypeError, ValueError):
-        return fail("有效天數和人數要填數字")
+        return fail(T("有效天數和人數要填數字"))
     if days <= 0 or target <= 0:
-        return fail("有效天數和人數要大於 0")
+        return fail(T("有效天數和人數要大於 0"))
     regions = [r.strip() for r in str(b.get("regions", "")).replace("，", ",").replace("、", ",").split(",")
                if r.strip()]
     ai = make_ai(cfg)
 
     def task():
         db.upsert_profile(ai["profile"], profile_name(cfg))
-        log(f"使用的客戶畫像：「{profile_name(cfg)}」")
+        log(T("使用的客戶畫像：「{name}」", name=profile_name(cfg)))
         if cfg.get("learn"):
             g, bd = ai["examples"]
-            log(f"已開啟「從標記中學習」：參考 {len(g)} 個好例子、{len(bd)} 個壞例子。")
+            log(T("已開啟「從標記中學習」：參考 {g} 個好例子、{b} 個壞例子。", g=len(g), b=len(bd)))
         if regions:
-            log("只看地區：" + "、".join(regions) + "（評論按 IP 屬地篩選，省級）")
+            log(T("只看地區：") + "、".join(regions) + T("（評論按 IP 屬地篩選，省級）"))
         n = db.cleanup(cfg["keep_days"])
         if n:
-            log(f"已自動刪除 {n} 條超過 {cfg['keep_days']} 天的舊資料。")
+            log(T("已自動刪除 {n} 條超過 {d} 天的舊資料。", n=n, d=cfg["keep_days"]))
         crawler.Runner(platform, ai, days, regions, target, seeds, bool(b.get("xhs_local")),
                        cfg.get("min_comments", 3), log, lambda: job["stop"]).run()
-    ok = run_job("找客戶", task)
-    return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
+    ok = run_job(T("找客戶"), task)
+    return jsonify(ok=True) if ok else fail(T("正在{name}，請等它完成或先按「停止」", name=job["name"]))
 
 
 @app.get("/api/keywords")
@@ -231,15 +239,15 @@ def keywords_reset():
 @app.post("/api/profile/clear_old")
 def clear_old():
     k, f = db.clear_old_profiles(profile_id(load_cfg()))
-    return jsonify(ok=True, msg=f"已刪除舊說明書的 {k} 個搜索詞記錄、{f} 個學習例子")
+    return jsonify(ok=True, msg=T("已刪除舊說明書的 {k} 個搜索詞記錄、{f} 個學習例子", k=k, f=f))
 
 
 @app.post("/api/stop")
 def stop():
     if not job["running"]:
-        return jsonify(ok=True, msg="目前沒有在運行的任務")
+        return jsonify(ok=True, msg=T("目前沒有在運行的任務"))
     job["stop"] = True
-    log("收到停止指令，正在收尾（最多幾秒）…")
+    log(T("收到停止指令，正在收尾（最多幾秒）…"))
     return jsonify(ok=True)
 
 
@@ -259,6 +267,9 @@ def leads():
     total, items = db.leads_page(status, g("profile") or None, (g("q") or "").strip(),
                                  g("sort", "score"), page, size)
     all_n, groups = db.lead_groups(status)
+    for g_ in groups:
+        if g_["id"] == "__none__":
+            g_["name"] = T("舊資料（未記錄畫像）")
     return jsonify(items=items, total=total, all=all_n, groups=groups, page=page,
                    pages=max(1, -(-total // size)), current=profile_id(load_cfg()))
 
@@ -272,17 +283,17 @@ def export():
     ids = [int(i) for i in (g("ids") or "").split(",") if i.isdigit()]
     leads = db.leads_for_export(status, profile, (g("q") or "").strip(), ids or None)
     if not leads:
-        return fail("沒有可以匯出的客戶")
+        return fail(T("沒有可以匯出的客戶"))
     if ids:
-        title = f"已勾選的{len(leads)}位客戶"
+        title = T("已勾選的{n}位客戶", n=len(leads))
     elif profile and profile != "__none__":
-        title = leads[0].get("profile_name") or "客戶名單"
+        title = leads[0].get("profile_name") or T("客戶名單")
     elif profile == "__none__":
-        title = "舊資料"
+        title = T("舊資料")
     else:
-        title = "全部畫像"
-    safe = "".join(ch for ch in title if ch.isalnum() or ch in " _-")[:30].strip() or "客戶名單"
-    name = f"客戶名單_{safe}_{time.strftime('%Y%m%d_%H%M')}.xlsx"
+        title = T("全部畫像")
+    safe = "".join(ch for ch in title if ch.isalnum() or ch in " _-")[:30].strip() or T("客戶名單")
+    name = f"{T('客戶名單')}_{safe}_{time.strftime('%Y%m%d_%H%M')}.xlsx"
     return send_file(exporter.build(leads, title), as_attachment=True, download_name=name,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -293,7 +304,7 @@ def leads_batch():
     ids = [int(i) for i in b.get("ids", []) if str(i).isdigit()][:500]
     action = b.get("action")
     if action not in ("contacted", "bad", "delete"):
-        return fail("未知操作")
+        return fail(T("未知操作"))
     pid = profile_id(load_cfg())
     for lid in ids:
         lead = db.get_lead(lid)
@@ -322,7 +333,7 @@ def update_lead(lid):
     elif action in ("contacted", "rejected", "new"):
         db.set_status(lid, action)
     else:
-        return fail("未知操作")
+        return fail(T("未知操作"))
     return jsonify(ok=True)
 
 
@@ -357,7 +368,7 @@ if __name__ == "__main__":
     db.init()
     port = free_port()
     url = f"http://127.0.0.1:{port}"
-    print(f"\n  AI 獲客助手 v{VERSION} 已啟動：{url}\n  使用期間請不要關閉這個視窗。\n")
+    print(f"\n  AI Lead Helper v{VERSION}: {url}\n  AI 獲客助手已啟動，使用期間請不要關閉這個視窗。\n")
     threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     import logging
     logging.getLogger("werkzeug").setLevel(logging.ERROR)  # 不刷屏

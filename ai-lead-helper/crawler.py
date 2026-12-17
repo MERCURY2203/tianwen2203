@@ -7,6 +7,7 @@ from urllib.parse import quote
 from playwright.sync_api import sync_playwright
 
 import db
+from i18n import T
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MAX_KEYWORDS = 25      # 一次運行最多試多少個搜索詞
@@ -201,14 +202,14 @@ HEADLESS = os.environ.get("LEAD_HEADLESS") == "1"  # 只用於測試
 
 
 def _install_chromium(log):
-    log("找不到可用的 Edge 瀏覽器，正在下載程序自帶的瀏覽器（只需要一次，約 150MB，請稍等幾分鐘）…")
+    log(T("找不到可用的 Edge 瀏覽器，正在下載程序自帶的瀏覽器（只需要一次，約 150MB，請稍等幾分鐘）…"))
     env = dict(os.environ)
     env.setdefault("PLAYWRIGHT_DOWNLOAD_HOST", "https://npmmirror.com/mirrors/playwright")
     r = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
                        env=env, capture_output=True, text=True)
     if r.returncode != 0:
-        raise RuntimeError("瀏覽器下載失敗，請檢查網絡後再試。詳細：" + (r.stderr or r.stdout)[-300:])
-    log("瀏覽器下載完成。")
+        raise RuntimeError(T("瀏覽器下載失敗，請檢查網絡後再試。詳細：") + (r.stderr or r.stdout)[-300:])
+    log(T("瀏覽器下載完成。"))
 
 
 @contextmanager
@@ -218,7 +219,7 @@ def browser_session(platform, log):
     os.makedirs(profile, exist_ok=True)
     kw = dict(user_data_dir=profile, headless=HEADLESS, viewport=None,
               args=["--start-maximized", "--disable-blink-features=AutomationControlled"])
-    log("正在打開瀏覽器…")
+    log(T("正在打開瀏覽器…"))
     with sync_playwright() as p:
         ctx, errors = None, []
         for attempt in ("msedge", "chromium", "install"):
@@ -233,9 +234,9 @@ def browser_session(platform, log):
             except Exception as e:
                 errors.append(str(e))
                 if "user data directory is already in use" in str(e).lower() or "ProcessSingleton" in str(e):
-                    raise RuntimeError("上一次打開的瀏覽器視窗還沒關閉，請先把它關掉再試。")
+                    raise RuntimeError(T("上一次打開的瀏覽器視窗還沒關閉，請先把它關掉再試。"))
         if ctx is None:
-            raise RuntimeError("打不開瀏覽器：" + errors[-1][:300])
+            raise RuntimeError(T("打不開瀏覽器：") + errors[-1][:300])
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.set_default_timeout(45000)
@@ -254,13 +255,13 @@ def login(platform, log, stop):
             page.goto(cfg["home"])
         except Exception:
             pass  # 網頁慢也沒關係，你可以在瀏覽器裡自己刷新
-        log(f"已打開{cfg['name']}，請在瀏覽器裡登入（建議用小號）。登入完成後直接關閉瀏覽器視窗，或按「停止」。")
+        log(T("已打開{name}，請在瀏覽器裡登入（建議用小號）。登入完成後直接關閉瀏覽器視窗，或按「停止」。", name=T(cfg["name"])))
         end = time.time() + 20 * 60
         while time.time() < end and not stop():
             if page.is_closed() or not ctx.pages:
                 break
             time.sleep(0.5)
-    log("登入狀態已保存。現在可以按「開始找客戶」。")
+    log(T("登入狀態已保存。現在可以按「開始找客戶」。"))
 
 
 # ---------------- 主流程 ----------------
@@ -342,7 +343,7 @@ class Runner:
         try:
             page.goto(cfg["search_url"](kw, self.days))
         except Exception as e:
-            self.log(f"    搜索頁打開太慢（{str(e)[:60]}），繼續讀取已加載內容")
+            self.log("    " + T("搜索頁打開太慢（{err}），繼續讀取已加載內容", err=str(e)[:60]))
         _sleep(3, 5, self.stop)
         label = _time_option(self.days)[1]
 
@@ -363,18 +364,18 @@ class Runner:
             if not hasattr(self, "_filter_logged"):
                 self._filter_logged = True
                 if got:
-                    self.log("    已套用小紅書篩選：" + "、".join(got))
+                    self.log("    " + T("已套用小紅書篩選：") + "、".join(T(x) for x in got))
                 else:
-                    self.log("    ⚠ 沒點到小紅書的篩選按鈕（可能改版），改用天數在程序裡過濾")
+                    self.log("    ⚠ " + T("沒點到小紅書的篩選按鈕（可能改版），改用天數在程序裡過濾"))
 
         posts, results = [], self.drain()
         if self.platform == "douyin" and not hasattr(self, "_filter_logged"):
             self._filter_logged = True
             urls = [r.url for r, d in results if cfg["search_api"] in r.url]
             if any("publish_time=" in u for u in urls):
-                self.log(f"    已套用抖音篩選：發佈時間{label}")
+                self.log("    " + T("已套用抖音篩選：發佈時間{label}", label=T(label)))
             elif urls:
-                self.log("    ⚠ 抖音的時間篩選可能沒生效，改用天數在程序裡過濾")
+                self.log("    ⚠ " + T("抖音的時間篩選可能沒生效，改用天數在程序裡過濾"))
         for _ in range(3):  # 往下滾，多拿幾屏結果
             for r, d in results:
                 for p in cfg["parse_search"](r.url, d):
@@ -412,7 +413,7 @@ class Runner:
             page.goto(post["url"])
         except Exception as e:
             if not self.stop():
-                self.log(f"      打開失敗，跳過（{str(e)[:60]}）")
+                self.log("      " + T("打開失敗，跳過（{err}）", err=str(e)[:60]))
             return [], 0, 0
         self.opened += 1
         _sleep(3, 5, self.stop)
@@ -469,25 +470,25 @@ class Runner:
             if self.done():
                 break
             self.log(f"    ▸ {(post['title'] or post['id'])[:40]}"
-                     + (f"（{post['comments']}條評論）" if post.get("comments") is not None else ""))
+                     + (T("（{n}條評論）", n=post["comments"]) if post.get("comments") is not None else ""))
             fresh, old, far = self.read_comments(post)
             if fresh:
                 jobs.append((post, len(fresh), old, far,
                              self.pool.submit(self.sc.judge_comments, self.ai, fresh, post["title"])))
             else:
-                self.log(f"      沒有符合條件的新評論（{old} 條太舊、{far} 條不在地區內）")
+                self.log("      " + T("沒有符合條件的新評論（{old} 條太舊、{far} 條不在地區內）", old=old, far=far))
             _sleep(2, 4, self.stop)
         found = 0
         for post, n_fresh, old, far, fut in jobs:
             try:
                 hits = fut.result(timeout=180)
             except Exception as e:
-                self.log(f"      AI 判斷失敗，跳過這個視頻：{str(e)[:80]}")
+                self.log("      " + T("AI 判斷失敗，跳過這個視頻：{err}", err=str(e)[:80]))
                 continue
             got = self.save_hits(post, kw, hits)
             found += got
-            self.log(f"      「{(post['title'] or '')[:16]}」：{n_fresh} 條新評論 → {got} 位客戶"
-                     f"（另跳過 {old} 條太舊、{far} 條不在地區內）")
+            self.log("      " + T("「{title}」：{n} 條新評論 → {got} 位客戶（另跳過 {old} 條太舊、{far} 條不在地區內）",
+                                  title=(post["title"] or "")[:16], n=n_fresh, got=got, old=old, far=far))
         return found
 
     # ---- 主循環 ----
@@ -495,17 +496,17 @@ class Runner:
         name = self.cfg["name"]
         good, bad = db.keyword_history(self.platform, self.ai["profile"])
         if bad:
-            self.log(f"跳過以前驗證無效的詞 {len(bad)} 個。")
-        self.log("AI 正在理解你的客戶描述，規劃搜索詞…")
+            self.log(T("跳過以前驗證無效的詞 {n} 個。", n=len(bad)))
+        self.log(T("AI 正在理解你的客戶描述，規劃搜索詞…"))
         planned = self.sc.plan_keywords(self.ai, name, self.regions_raw, self.seeds, good, bad, self.log)
         queue, used = [], set(bad)
         for k in self.seeds + good[:5] + planned:
             if k not in queue and k not in bad:
                 queue.append(k)
         if not queue:
-            self.log("沒有可用的搜索詞。請檢查 API Key，或在「關鍵詞」欄自己填幾個。")
+            self.log(T("沒有可用的搜索詞。請檢查 API Key，或在「關鍵詞」欄自己填幾個。"))
             return []
-        self.log(f"搜索詞計劃（{len(queue)} 個）：" + "、".join(queue))
+        self.log(T("搜索詞計劃（{n} 個）：", n=len(queue)) + "、".join(queue))
 
         with browser_session(self.platform, self.log) as (ctx, page):
             self.page = page
@@ -517,36 +518,36 @@ class Runner:
                 kw = queue.pop(0)
                 used.add(kw)
                 tried += 1
-                self.log(f"【{tried}】搜索「{kw}」")
+                self.log(T("【{i}】搜索「{kw}」", i=tried, kw=kw))
                 posts, sugs = self.search(kw)
                 posts, old, few = self.prefilter(posts)
                 if not posts:
-                    self.log(f"    ✗ 沒有合適的內容（{old} 個太舊、{few} 個評論太少），換下一個詞")
+                    self.log("    ✗ " + T("沒有合適的內容（{old} 個太舊、{few} 個評論太少），換下一個詞", old=old, few=few))
                     db.record_keyword(self.platform, kw, 0, self.ai["profile"])
                     continue
                 picked = self.sc.judge_posts(self.ai, posts, self.regions_raw, self.log)
-                self.log(f"    搜到 {len(posts) + old + few} 個，排除太舊 {old}、評論太少 {few}，"
-                         f"AI 認為 {len(picked)} 個值得看")
+                self.log("    " + T("搜到 {n} 個，排除太舊 {old}、評論太少 {few}，AI 認為 {k} 個值得看",
+                                      n=len(posts) + old + few, old=old, few=few, k=len(picked)))
                 if not picked:
-                    self.log("    ✗ 都跟你的客戶無關，換下一個詞")
+                    self.log("    ✗ " + T("都跟你的客戶無關，換下一個詞"))
                     db.record_keyword(self.platform, kw, 0, self.ai["profile"])
                     continue
                 found = self.work_posts(kw, picked[:PROBE_POSTS])
                 if found and not self.done():
-                    self.log(f"    這個詞有效，繼續深挖…")
+                    self.log("    " + T("這個詞有效，繼續深挖…"))
                     found += self.work_posts(kw, picked[PROBE_POSTS:KW_MAX_POSTS])
                 db.record_keyword(self.platform, kw, found, self.ai["profile"])
                 if found:
                     productive += 1
-                    self.log(f"    ✓「{kw}」找到 {found} 位。累計 {len(self.saved)}/{self.target}")
+                    self.log("    ✓ " + T("「{kw}」找到 {n} 位。累計 {total}/{target}", kw=kw, n=found, total=len(self.saved), target=self.target))
                     extra = self.sc.pick_suggestions(self.ai, sugs, used | set(queue), self.log)
                     if productive % 2 == 1:
                         extra += self.sc.learn_keywords(self.ai, self.lead_texts, used | set(queue) | set(extra), self.log)
                     if extra:
-                        self.log("    新增搜索詞（優先）：" + "、".join(extra))
+                        self.log("    " + T("新增搜索詞（優先）：") + "、".join(extra))
                         queue = extra + queue
                 else:
-                    self.log(f"    ✗「{kw}」沒找到人，換下一個詞")
+                    self.log("    ✗ " + T("「{kw}」沒找到人，換下一個詞", kw=kw))
                     extra = self.sc.pick_suggestions(self.ai, sugs, used | set(queue), self.log)[:2]
                     if extra:
                         queue += extra
@@ -556,10 +557,10 @@ class Runner:
         self.pool.shutdown(wait=False)
 
         if closed:
-            self.log("瀏覽器視窗被關閉，已停止。")
+            self.log(T("瀏覽器視窗被關閉，已停止。"))
         elif self._stop():
-            self.log("已手動停止。")
+            self.log(T("已手動停止。"))
         elif len(self.saved) < self.target:
-            self.log(f"已試完 {tried} 個搜索詞。")
-        self.log(f"完成：本次找到 {len(self.saved)} 位潛在客戶。")
+            self.log(T("已試完 {n} 個搜索詞。", n=tried))
+        self.log(T("完成：本次找到 {n} 位潛在客戶。", n=len(self.saved)))
         return self.saved
