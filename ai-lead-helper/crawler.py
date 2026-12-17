@@ -9,6 +9,25 @@ import db
 BASE = os.path.dirname(os.path.abspath(__file__))
 MAX_POSTS = 25  # 每次最多打開多少個視頻/筆記
 
+# 繁體 → 簡體（平台顯示的 IP 屬地是簡體字）
+_T2S = str.maketrans("內遼龍蘇東廣慶貴雲陝肅寧灣門臺", "内辽龙苏东广庆贵云陕肃宁湾门台")
+
+
+def norm_region(s):
+    s = (s or "").translate(_T2S).replace("IP属地", "").replace("：", "").replace(":", "").strip()
+    for suf in ("维吾尔自治区", "壮族自治区", "回族自治区", "自治区", "特别行政区", "省", "市"):
+        if s.endswith(suf):
+            s = s[:-len(suf)]
+    return s
+
+
+def region_ok(ip_location, regions):
+    """regions 為空 = 不限地區；沒有 IP 屬地的評論在限定地區時排除。"""
+    if not regions:
+        return True
+    loc = norm_region(ip_location)
+    return bool(loc) and any(r and (r in loc or loc in r) for r in regions)
+
 
 def _sleep(a, b, stop):
     end = time.time() + random.uniform(a, b)
@@ -142,11 +161,12 @@ def login(platform, log):
     log("登入狀態已保存。")
 
 
-def crawl(platform, keyword, max_hours, target, ai, log, stop):
+def crawl(platform, keyword, max_days, target, ai, log, stop, regions=None):
     """ai = {"desc","key","model","min_score"}。返回新保存的線索編號列表。"""
     import scorer
     cfg = PLATFORMS[platform]
-    cutoff = int(time.time()) - int(float(max_hours) * 3600)
+    cutoff = int(time.time()) - int(float(max_days) * 86400)
+    regions = [norm_region(r) for r in (regions or []) if norm_region(r)]
     responses = []
     saved_ids, seen_posts = [], set()
 
@@ -201,7 +221,7 @@ def crawl(platform, keyword, max_hours, target, ai, log, stop):
             drain()
             page.goto(post["url"])
             _sleep(5, 8, stop)
-            fresh, old, seen_c = [], 0, set()
+            fresh, old, far, seen_c = [], 0, 0, set()
             for _ in range(6):  # 慢慢往下滾，讓評論加載
                 page.mouse.move(random.randint(900, 1300), random.randint(350, 650))
                 page.mouse.wheel(0, random.randint(800, 1500))
@@ -220,6 +240,8 @@ def crawl(platform, keyword, max_hours, target, ai, log, stop):
                         seen_c.add(c["comment_id"])
                         if c["comment_time"] < cutoff:
                             old += 1
+                        elif not region_ok(c.get("ip_location"), regions):
+                            far += 1
                         elif not (db.is_rejected(platform, c["user_id"])
                                   or db.exists(platform, c["comment_id"])):
                             fresh.append(c)
@@ -238,9 +260,9 @@ def crawl(platform, keyword, max_hours, target, ai, log, stop):
                         db.set_score(lid, sc, reason, opener)
                         saved_ids.append(lid)
                 log(f"    讀了 {len(fresh)} 條符合時間的評論，AI 判定 {len(hits)} 條是潛在客戶"
-                    f"（另有 {old} 條太舊已跳過）。目前共 {len(saved_ids)} 人")
+                    f"（跳過：{old} 條太舊、{far} 條不在指定地區）。目前共 {len(saved_ids)} 人")
             else:
-                log(f"    沒有符合時間的新評論（{old} 條太舊）")
+                log(f"    沒有符合條件的新評論（{old} 條太舊、{far} 條不在指定地區）")
             _sleep(4, 9, stop)  # 每個內容之間休息一下
 
         ctx.close()

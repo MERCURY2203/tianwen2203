@@ -80,15 +80,20 @@ def start():
     ai = {"desc": cfg["desc"], "key": cfg["api_key"], "model": cfg["model"],
           "min_score": cfg["min_score"]}
 
+    regions = [r.strip() for r in b.get("regions", "").replace("，", ",").replace("、", ",").split(",")
+               if r.strip()]
+
     def task():
+        if regions:
+            log("只看地區：" + "、".join(regions) + "（按評論的 IP 屬地，省級）")
         n = db.cleanup(cfg["keep_days"])
         if n:
             log(f"已自動刪除 {n} 條超過 {cfg['keep_days']} 天的舊資料。")
         for kw in [k.strip() for k in b["keywords"].replace("，", ",").split(",") if k.strip()]:
             if job["stop"]:
                 break
-            crawler.crawl(b["platform"], kw, float(b["hours"]), int(b["target"]), ai,
-                          log, lambda: job["stop"])
+            crawler.crawl(b["platform"], kw, float(b["days"]), int(b["target"]), ai,
+                          log, lambda: job["stop"], regions)
     ok = run_job(task)
     return jsonify(ok=ok, msg="" if ok else "已有任務在運行")
 
