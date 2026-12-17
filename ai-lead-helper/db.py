@@ -20,6 +20,14 @@ def init():
             score INTEGER, reason TEXT, opener TEXT,
             status TEXT DEFAULT 'new', created_at INTEGER,
             UNIQUE(platform, comment_id))""")
+        # 舊版資料庫補上「客戶類型」欄
+        cols = [r[1] for r in c.execute("PRAGMA table_info(leads)")]
+        if "category" not in cols:
+            c.execute("ALTER TABLE leads ADD COLUMN category TEXT")
+        # 你標記的好/壞例子（只存評論文字，用來讓 AI 學習）
+        c.execute("""CREATE TABLE IF NOT EXISTS feedback(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, content TEXT, post_title TEXT,
+            created_at INTEGER)""")
         # 每個搜索詞的成效，用來決定下次先搜哪些、跳過哪些
         c.execute("""CREATE TABLE IF NOT EXISTS keywords(
             platform TEXT, keyword TEXT, runs INTEGER DEFAULT 0, leads INTEGER DEFAULT 0,
@@ -56,10 +64,51 @@ def add_lead(d):
         return cur.lastrowid if cur.rowcount else None
 
 
-def set_score(lead_id, score, reason, opener):
+def set_score(lead_id, score, reason, opener, category=None):
     with conn() as c:
-        c.execute("UPDATE leads SET score=?, reason=?, opener=? WHERE id=?",
-                  (score, reason, opener, lead_id))
+        c.execute("UPDATE leads SET score=?, reason=?, opener=?, category=? WHERE id=?",
+                  (score, reason, opener, category, lead_id))
+
+
+def set_category(lead_id, category):
+    with conn() as c:
+        c.execute("UPDATE leads SET category=? WHERE id=?", (category, lead_id))
+
+
+def get_lead(lead_id):
+    with conn() as c:
+        r = c.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def add_feedback(kind, content, post_title):
+    with conn() as c:
+        c.execute("INSERT INTO feedback(kind,content,post_title,created_at) VALUES(?,?,?,?)",
+                  (kind, content, post_title, int(time.time())))
+        # 每種只留最近 200 條
+        c.execute("""DELETE FROM feedback WHERE kind=? AND id NOT IN
+            (SELECT id FROM feedback WHERE kind=? ORDER BY id DESC LIMIT 200)""", (kind, kind))
+
+
+def get_examples(n=12):
+    with conn() as c:
+        good = [r["content"] for r in c.execute(
+            "SELECT content FROM feedback WHERE kind='good' ORDER BY id DESC LIMIT ?", (n,))]
+        bad = [r["content"] for r in c.execute(
+            "SELECT content FROM feedback WHERE kind='bad' ORDER BY id DESC LIMIT ?", (n,))]
+    return good, bad
+
+
+def feedback_counts():
+    with conn() as c:
+        rows = c.execute("SELECT kind, COUNT(*) n FROM feedback GROUP BY kind").fetchall()
+    d = {r["kind"]: r["n"] for r in rows}
+    return d.get("good", 0), d.get("bad", 0)
+
+
+def clear_feedback():
+    with conn() as c:
+        c.execute("DELETE FROM feedback")
 
 
 def get_leads(status):
