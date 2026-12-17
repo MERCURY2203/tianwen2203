@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>AI 獲客助手</title>
+<style>
+body{font-family:"Microsoft JhengHei","PingFang TC",sans-serif;margin:0;background:#f5f6f8;color:#222}
+header{background:#1f2937;color:#fff;padding:14px 24px;font-size:20px}
+nav{display:flex;gap:4px;padding:0 24px;background:#fff;border-bottom:1px solid #ddd}
+nav button{border:0;background:none;padding:12px 18px;font-size:15px;cursor:pointer;border-bottom:3px solid transparent}
+nav button.on{border-color:#2563eb;color:#2563eb;font-weight:bold}
+main{padding:20px 24px;max-width:1100px}
+.card{background:#fff;border-radius:10px;padding:18px;margin-bottom:16px;box-shadow:0 1px 3px #0001}
+label{display:block;margin:10px 0 4px;font-weight:bold}
+input,select,textarea{width:100%;box-sizing:border-box;padding:8px;font-size:15px;border:1px solid #ccc;border-radius:6px}
+.row{display:flex;gap:14px}.row>div{flex:1}
+.btn{padding:9px 18px;border:0;border-radius:6px;font-size:15px;cursor:pointer;background:#2563eb;color:#fff;margin:12px 8px 0 0}
+.btn.gray{background:#6b7280}.btn.red{background:#dc2626}.btn.green{background:#16a34a}.btn.sm{padding:5px 10px;font-size:13px;margin:4px 4px 0 0}
+#logs{background:#111;color:#9f9;font-family:Consolas,monospace;font-size:13px;height:260px;overflow:auto;padding:10px;border-radius:6px;white-space:pre-wrap}
+.lead{border-left:5px solid #2563eb}.lead .top{display:flex;justify-content:space-between;align-items:center}
+.score{font-size:22px;font-weight:bold;color:#2563eb}.muted{color:#777;font-size:13px}
+.content{font-size:16px;margin:8px 0;padding:8px;background:#f3f4f6;border-radius:6px}
+.opener{background:#ecfdf5;padding:8px;border-radius:6px;margin-top:6px}
+.hint{color:#666;font-size:13px;margin-top:4px}
+a{color:#2563eb}a.btn{text-decoration:none;display:inline-block}
+</style></head><body>
+<header>AI 獲客助手</header>
+<nav>
+  <button data-tab="find" class="on">找客戶</button>
+  <button data-tab="new">待聯繫</button>
+  <button data-tab="contacted">已聯繫</button>
+  <button data-tab="settings">設定</button>
+</nav>
+<main>
+<section id="find">
+  <div class="card">
+    <div class="row">
+      <div><label>平台</label><select id="platform"><option value="douyin">抖音</option><option value="xhs">小紅書</option></select></div>
+      <div><label>評論有效時間（小時內）</label><input id="hours" type="number" value="72" min="1"></div>
+      <div><label>每個關鍵詞找幾人</label><input id="target" type="number" value="50" min="1" max="200"></div>
+    </div>
+    <label>關鍵詞（多個用逗號分隔）</label><input id="keywords" placeholder="例如：關鍵詞一，關鍵詞二">
+    <div class="hint">第一次使用某個平台，請先點「登入平台」。程序運行時會打開一個瀏覽器視窗，請不要操作它；出現驗證碼時再手動完成。</div>
+    <button class="btn gray" onclick="loginP()">登入平台</button>
+    <button class="btn" onclick="start()">開始找客戶</button>
+    <button class="btn red" onclick="stopJob()">停止</button>
+  </div>
+  <div class="card"><b>運行記錄</b> <span id="state" class="muted"></span><div id="logs"></div></div>
+</section>
+<section id="new" hidden><div id="list-new"></div></section>
+<section id="contacted" hidden><div id="list-contacted"></div></section>
+<section id="settings" hidden>
+  <div class="card">
+    <label>目標客戶描述（越具體越準）</label>
+    <textarea id="desc" rows="5" placeholder="寫清楚：你賣什麼、什麼樣的人會需要、他們通常會說什麼話、哪些人不要（例如同行、商家）"></textarea>
+    <div class="hint">AI 會根據這段話判斷視頻是否相關、評論者是不是你的客戶。只保存在你電腦上。</div>
+    <div class="row">
+      <div><label>DeepSeek API Key</label><input id="api_key" type="password"></div>
+      <div><label>AI 模型</label><select id="model"><option value="deepseek-chat">deepseek-chat（快、便宜）</option><option value="deepseek-reasoner">deepseek-reasoner（更仔細、較慢）</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>最低把握分數（0–100）</label><input id="min_score" type="number" min="0" max="100"><div class="hint">越高越精準，但找到的人越少。建議 70。</div></div>
+      <div><label>資料保存天數</label><input id="keep_days" type="number" min="1"><div class="hint">超過天數的資料自動刪除。</div></div>
+    </div>
+    <button class="btn" onclick="saveSettings()">保存設定</button> <span id="saved" class="muted"></span>
+  </div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})}).then(r=>r.json());
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const PN={douyin:"抖音",xhs:"小紅書"};
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
+  document.querySelectorAll("main>section").forEach(s=>s.hidden=s.id!==b.dataset.tab);
+  if(b.dataset.tab==="new"||b.dataset.tab==="contacted")loadLeads(b.dataset.tab);
+});
+async function loadSettings(){const s=await fetch("/api/settings").then(r=>r.json());
+  ["desc","api_key","model","min_score","keep_days"].forEach(k=>$(k).value=s[k]);}
+async function saveSettings(){await post("/api/settings",{desc:$("desc").value,api_key:$("api_key").value.trim(),
+  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value});
+  $("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);}
+async function loginP(){const r=await post("/api/login",{platform:$("platform").value});if(!r.ok)alert(r.msg);}
+async function start(){if(!$("keywords").value.trim())return alert("請輸入關鍵詞");
+  const r=await post("/api/start",{platform:$("platform").value,keywords:$("keywords").value,hours:$("hours").value,target:$("target").value});
+  if(!r.ok)alert(r.msg);}
+function stopJob(){post("/api/stop");}
+async function poll(){try{const s=await fetch("/api/status").then(r=>r.json());
+  $("state").textContent=s.running?"（運行中…）":"（空閒）";
+  const el=$("logs"),atBottom=el.scrollTop+el.clientHeight>=el.scrollHeight-20;
+  el.textContent=s.logs.join("\n");if(atBottom)el.scrollTop=el.scrollHeight;}catch(e){}
+  setTimeout(poll,1500);}
+function fmt(t){const d=new Date(t*1000);return d.toLocaleString("zh-TW",{hour12:false});}
+async function loadLeads(status){const list=await fetch("/api/leads?status="+status).then(r=>r.json());
+  const box=$("list-"+status);
+  if(!list.length){box.innerHTML='<div class="card muted">暫時沒有資料</div>';return;}
+  box.innerHTML=`<div class="muted" style="margin-bottom:8px">共 ${list.length} 人</div>`+list.map(l=>`
+  <div class="card lead"><div class="top"><div><b>${esc(l.nickname)}</b>
+    <span class="muted">· ${PN[l.platform]||l.platform} · ${fmt(l.comment_time)} ${l.ip_location?"· "+esc(l.ip_location):""}</span></div>
+    <div class="score">${l.score??"-"}</div></div>
+  <div class="content">${esc(l.content)}</div>
+  <div><b>AI 判斷：</b>${esc(l.reason)}</div>
+  <div class="opener"><b>開場白建議：</b><span id="op${l.id}">${esc(l.opener)}</span>
+    <button class="btn sm gray" onclick="navigator.clipboard.writeText($('op${l.id}').textContent)">複製</button></div>
+  <div class="muted" style="margin-top:6px">來自：${esc((l.post_title||"").slice(0,60))}（關鍵詞：${esc(l.keyword)}）</div>
+  <div>${l.user_url?`<a class="btn sm" href="${esc(l.user_url)}" target="_blank">打開對方主頁</a>`:""}
+    <a class="btn sm gray" href="${esc(l.post_url)}" target="_blank">打開原視頻/筆記</a>
+    ${status==="new"?`<button class="btn sm green" onclick="act(${l.id},'contacted','new')">標記已聯繫</button>`:""}
+    <button class="btn sm red" onclick="if(confirm('標記為拒絕後，這個人的資料會被刪除，以後也不會再出現。確定？'))act(${l.id},'rejected','${status}')">對方拒絕了</button>
+    <button class="btn sm gray" onclick="act(${l.id},'delete','${status}')">不合適，刪除</button></div>
+  </div>`).join("");}
+async function act(id,action,status){await post("/api/lead/"+id,{action});loadLeads(status);}
+loadSettings();poll();
+</script></body></html>

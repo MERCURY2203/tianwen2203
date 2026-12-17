@@ -1,0 +1,101 @@
+"""本地資料庫：保存抓到的評論、記錄拒絕過你的人。"""
+import sqlite3, time, hashlib, os
+
+DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data.db")
+
+
+def conn():
+    c = sqlite3.connect(DB_PATH)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def init():
+    with conn() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS leads(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            platform TEXT, comment_id TEXT, user_id TEXT, nickname TEXT,
+            user_url TEXT, content TEXT, ip_location TEXT, comment_time INTEGER,
+            post_url TEXT, post_title TEXT, keyword TEXT,
+            score INTEGER, reason TEXT, opener TEXT,
+            status TEXT DEFAULT 'new', created_at INTEGER,
+            UNIQUE(platform, comment_id))""")
+        # 拒絕名單只存加密後的帳號編號，不存其他資料
+        c.execute("""CREATE TABLE IF NOT EXISTS rejected(
+            user_hash TEXT PRIMARY KEY, created_at INTEGER)""")
+
+
+def user_hash(platform, user_id):
+    return hashlib.sha256(f"{platform}:{user_id}".encode()).hexdigest()
+
+
+def is_rejected(platform, user_id):
+    with conn() as c:
+        return c.execute("SELECT 1 FROM rejected WHERE user_hash=?",
+                         (user_hash(platform, user_id),)).fetchone() is not None
+
+
+def exists(platform, comment_id):
+    with conn() as c:
+        return c.execute("SELECT 1 FROM leads WHERE platform=? AND comment_id=?",
+                         (platform, comment_id)).fetchone() is not None
+
+
+def add_lead(d):
+    with conn() as c:
+        cur = c.execute("""INSERT OR IGNORE INTO leads(platform,comment_id,user_id,nickname,
+            user_url,content,ip_location,comment_time,post_url,post_title,keyword,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (d["platform"], d["comment_id"], d["user_id"], d["nickname"], d["user_url"],
+             d["content"], d.get("ip_location", ""), d["comment_time"], d["post_url"],
+             d["post_title"], d["keyword"], int(time.time())))
+        return cur.lastrowid if cur.rowcount else None
+
+
+def set_score(lead_id, score, reason, opener):
+    with conn() as c:
+        c.execute("UPDATE leads SET score=?, reason=?, opener=? WHERE id=?",
+                  (score, reason, opener, lead_id))
+
+
+def get_leads(status):
+    with conn() as c:
+        rows = c.execute("""SELECT * FROM leads WHERE status=?
+            ORDER BY COALESCE(score,-1) DESC, comment_time DESC""", (status,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_by_ids(ids):
+    if not ids:
+        return []
+    with conn() as c:
+        q = ",".join("?" * len(ids))
+        return [dict(r) for r in c.execute(f"SELECT * FROM leads WHERE id IN ({q})", ids)]
+
+
+def set_status(lead_id, status):
+    with conn() as c:
+        row = c.execute("SELECT platform,user_id FROM leads WHERE id=?", (lead_id,)).fetchone()
+        if not row:
+            return
+        if status == "rejected":
+            # 對方拒絕：加入拒絕名單，並刪除這個人的所有資料
+            c.execute("INSERT OR IGNORE INTO rejected VALUES(?,?)",
+                      (user_hash(row["platform"], row["user_id"]), int(time.time())))
+            c.execute("DELETE FROM leads WHERE platform=? AND user_id=?",
+                      (row["platform"], row["user_id"]))
+        else:
+            c.execute("UPDATE leads SET status=? WHERE id=?", (status, lead_id))
+
+
+def delete_lead(lead_id):
+    with conn() as c:
+        c.execute("DELETE FROM leads WHERE id=?", (lead_id,))
+
+
+def cleanup(keep_days):
+    """超過保存天數的資料自動刪除。"""
+    cutoff = int(time.time()) - int(keep_days) * 86400
+    with conn() as c:
+        n = c.execute("DELETE FROM leads WHERE created_at<?", (cutoff,)).rowcount
+    return n

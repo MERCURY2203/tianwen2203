@@ -1,0 +1,5 @@
+data.db
+config.json
+browser_profile/
+.venv/
+__pycache__/
