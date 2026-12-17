@@ -4,12 +4,12 @@ from flask import Flask, request, jsonify, Response
 
 import db, crawler
 
-VERSION = "2.0"
+VERSION = "2.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
 DEFAULT = {"api_key": "", "model": "deepseek-chat", "desc": "", "min_score": 70, "keep_days": 30,
-           "min_comments": 3}
+           "min_comments": 3, "categories": [], "learn": False}
 
 app = Flask(__name__)
 job = {"running": False, "name": "", "logs": [], "stop": False, "started": 0}
@@ -105,6 +105,10 @@ def save_settings():
         cfg["min_score"] = max(0, min(100, int(float(cfg["min_score"]))))
         cfg["keep_days"] = max(1, int(float(cfg["keep_days"])))
         cfg["min_comments"] = max(0, int(float(cfg["min_comments"])))
+        if isinstance(cfg["categories"], str):
+            cfg["categories"] = [c.strip() for c in cfg["categories"].replace("，", ",").replace("、", ",").split(",")
+                                 if c.strip()]
+        cfg["learn"] = bool(cfg["learn"])
     except (TypeError, ValueError):
         return fail("最低分數和保存天數要填數字")
     with open(CONFIG, "w", encoding="utf-8") as f:
@@ -119,6 +123,72 @@ def login():
         return fail("請選擇平台")
     ok = run_job("登入", lambda: crawler.login(platform, log, lambda: job["stop"]))
     return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
+
+
+def make_ai(cfg):
+    ai = {"desc": cfg["desc"], "key": cfg["api_key"], "model": cfg["model"],
+          "min_score": cfg["min_score"], "categories": cfg.get("categories") or [],
+          "examples": ([], [])}
+    if cfg.get("learn"):
+        ai["examples"] = db.get_examples(12)
+    return ai
+
+
+@app.post("/api/polish")
+def polish():
+    import scorer
+    b, cfg = body(), load_cfg()
+    text = str(b.get("text", "")).strip()
+    key = str(b.get("api_key") or cfg["api_key"]).strip()
+    if not text:
+        return fail("請先用自己的話寫一下你想找什麼客戶")
+    if not key:
+        return fail("請先填寫 DeepSeek API Key")
+    try:
+        r = scorer.polish({"key": key, "model": cfg["model"]}, text)
+    except Exception as e:
+        return fail(f"AI 潤色失敗：{e}")
+    if not r["template"]:
+        return fail("AI 沒有返回內容，請再試一次")
+    return jsonify(ok=True, **r)
+
+
+@app.post("/api/reclassify")
+def reclassify():
+    import scorer
+    cfg = load_cfg()
+    if not cfg["api_key"] or not cfg["desc"].strip():
+        return fail("請先在「設定」填寫 API Key 和客戶說明書")
+    if not cfg.get("categories"):
+        return fail("請先在「設定」填寫客戶類型")
+    only_missing = bool(body().get("only_missing", True))
+
+    def task():
+        leads = db.get_leads("new") + db.get_leads("contacted")
+        if only_missing:
+            leads = [l for l in leads if not l.get("category")]
+        if not leads:
+            log("沒有需要分類的客戶。")
+            return
+        log(f"AI 正在給 {len(leads)} 位客戶分類…")
+        res = scorer.classify(make_ai(cfg), leads)
+        for lid, cat in res:
+            db.set_category(lid, cat)
+        log(f"分類完成：{len(res)} 位。")
+    ok = run_job("分類", task)
+    return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
+
+
+@app.get("/api/feedback")
+def feedback():
+    g, b = db.feedback_counts()
+    return jsonify(good=g, bad=b)
+
+
+@app.post("/api/feedback/clear")
+def feedback_clear():
+    db.clear_feedback()
+    return jsonify(ok=True)
 
 
 @app.post("/api/start")
@@ -141,10 +211,12 @@ def start():
         return fail("有效天數和人數要大於 0")
     regions = [r.strip() for r in str(b.get("regions", "")).replace("，", ",").replace("、", ",").split(",")
                if r.strip()]
-    ai = {"desc": cfg["desc"], "key": cfg["api_key"], "model": cfg["model"],
-          "min_score": cfg["min_score"]}
+    ai = make_ai(cfg)
 
     def task():
+        if cfg.get("learn"):
+            g, bd = ai["examples"]
+            log(f"已開啟「從標記中學習」：參考 {len(g)} 個好例子、{len(bd)} 個壞例子。")
         if regions:
             log("只看地區：" + "、".join(regions) + "（評論按 IP 屬地篩選，省級）")
         n = db.cleanup(cfg["keep_days"])
@@ -189,7 +261,11 @@ def leads():
 @app.post("/api/lead/<int:lid>")
 def update_lead(lid):
     action = body().get("action")
-    if action == "delete":
+    lead = db.get_lead(lid)
+    if lead and action in ("contacted", "bad"):
+        # 記下好/壞例子（只存評論文字），開啟「學習」時給 AI 參考
+        db.add_feedback("good" if action == "contacted" else "bad", lead["content"], lead["post_title"])
+    if action in ("delete", "bad"):
         db.delete_lead(lid)
     elif action in ("contacted", "rejected", "new"):
         db.set_status(lid, action)

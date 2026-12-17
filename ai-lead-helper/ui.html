@@ -15,6 +15,9 @@ input,select,textarea{width:100%;box-sizing:border-box;padding:8px;font-size:15p
 .btn.gray{background:#6b7280}.btn.red{background:#dc2626}.btn.green{background:#16a34a}.btn.sm{padding:5px 10px;font-size:13px;margin:4px 4px 0 0}
 #logs{background:#111;color:#9f9;font-family:Consolas,monospace;font-size:13px;height:260px;overflow:auto;padding:10px;border-radius:6px;white-space:pre-wrap}
 .lead{border-left:5px solid #2563eb}.lead .top{display:flex;justify-content:space-between;align-items:center}
+.chip{border:1px solid #cbd5e1;background:#fff;border-radius:16px;padding:5px 12px;margin:3px 4px 3px 0;cursor:pointer;font-size:14px}
+.chip.on{background:#2563eb;color:#fff;border-color:#2563eb}
+.tag{background:#eef2ff;color:#3730a3;border-radius:4px;padding:2px 8px;font-size:13px}
 .score{font-size:22px;font-weight:bold;color:#2563eb}.muted{color:#777;font-size:13px}
 .content{font-size:16px;margin:8px 0;padding:8px;background:#f3f4f6;border-radius:6px}
 .opener{background:#ecfdf5;padding:8px;border-radius:6px;margin-top:6px}
@@ -63,9 +66,19 @@ a{color:#2563eb}
 </section>
 <section id="settings" hidden>
   <div class="card">
-    <label>目標客戶描述（越具體越準，AI 靠它規劃搜索詞和判斷客戶）</label>
-    <textarea id="desc" rows="5" placeholder="寫清楚：你賣什麼、什麼樣的人會需要、他們通常會說什麼話、哪些人不要（例如同行、商家）"></textarea>
-    <div class="hint">AI 會根據這段話判斷視頻是否相關、評論者是不是你的客戶。只保存在你電腦上。</div>
+    <label>① 用你自己的話說說想找什麼客戶</label>
+    <textarea id="rough" rows="3" placeholder="大白話就行，例如：我賣××，想找最近想買或者在比價的人，不要同行和商家"></textarea>
+    <button class="btn" onclick="polishIt(this)">AI 幫我潤色成說明書</button>
+    <div id="sugbox" class="hint" style="margin-top:8px"></div>
+  </div>
+  <div class="card">
+    <label>② 客戶說明書（AI 靠它規劃搜索詞、判斷和分類客戶；可以直接修改）</label>
+    <textarea id="desc" rows="14" placeholder="可以用上面的「AI 潤色」自動生成，也可以自己寫"></textarea>
+    <label>客戶類型（用逗號分隔，找到的客戶會按這些分類）</label>
+    <input id="categories" placeholder="例如：想買的，在比價的，有困擾的">
+    <label style="font-weight:normal;margin-top:12px"><input id="learn" type="checkbox" style="width:auto"> <b>從我的標記中學習</b>：「標記已聯繫」當好例子，「不合適」當壞例子，給 AI 參考</label>
+    <div class="hint" id="fbinfo"></div>
+    <button class="btn sm gray" onclick="clearFb(this)">清空學習例子</button>
     <div class="row">
       <div><label>DeepSeek API Key</label><input id="api_key" type="password"></div>
       <div><label>AI 模型</label><select id="model"><option value="deepseek-chat">deepseek-chat（快、便宜）</option><option value="deepseek-reasoner">deepseek-reasoner（更仔細、較慢）</option></select></div>
@@ -106,11 +119,23 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("main>section").forEach(s=>s.hidden=s.id!==b.dataset.tab);
   if(b.dataset.tab==="new"||b.dataset.tab==="contacted")loadLeads(b.dataset.tab);
   if(b.dataset.tab==="kw")loadKw();
+  if(b.dataset.tab==="settings")loadFb();
 });
 async function loadSettings(){const s=await api("/api/settings");if(!s||s.ok===false)return;
-  ["desc","api_key","model","min_score","keep_days","min_comments"].forEach(k=>$(k).value=s[k]??"");}
+  ["desc","api_key","model","min_score","keep_days","min_comments"].forEach(k=>$(k).value=s[k]??"");
+  $("categories").value=(s.categories||[]).join("，");$("learn").checked=!!s.learn;loadFb();}
+async function loadFb(){const f=await api("/api/feedback");if(f&&f.good!==undefined)
+  $("fbinfo").textContent=`目前有 ${f.good} 個好例子、${f.bad} 個壞例子（AI 每次參考最近的 12 個）。`;}
+async function clearFb(btn){if(!confirm("確定清空所有學習例子？"))return;const r=await post("/api/feedback/clear",{},btn);if(r.ok){toast("已清空");loadFb();}}
+async function polishIt(btn){
+  if($("desc").value.trim()&&!confirm("潤色結果會替換下面現有的說明書和客戶類型，確定？"))return;
+  const r=await post("/api/polish",{text:$("rough").value,api_key:$("api_key").value.trim()},btn);
+  if(!r.ok)return;
+  $("desc").value=r.template;$("categories").value=(r.categories||[]).join("，");
+  $("sugbox").innerHTML=r.suggestions&&r.suggestions.length?"<b>建議補充（寫進上面的大白話再潤色一次，或直接改說明書）：</b><br>"+r.suggestions.map(x=>"・"+esc(x)).join("<br>"):"";
+  toast("已生成，檢查一下沒問題就按「保存設定」");}
 async function saveSettings(btn){const r=await post("/api/settings",{desc:$("desc").value,api_key:$("api_key").value.trim(),
-  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value},btn);
+  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value,categories:$("categories").value,learn:$("learn").checked},btn);
   if(r.ok){$("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);}}
 async function loginP(btn){const r=await post("/api/login",{platform:$("platform").value},btn);
   if(r.ok){running=true;refreshButtons();toast("瀏覽器正在打開，請看下方運行記錄");}}
@@ -126,11 +151,19 @@ async function poll(){try{const s=await fetch("/api/status").then(r=>r.json());
   el.textContent=s.logs.join("\n");if(atBottom)el.scrollTop=el.scrollHeight;}catch(e){$("offline").hidden=false;$("state").textContent="（未連接）";}
   setTimeout(poll,1500);}
 function fmt(t){const d=new Date(t*1000);return d.toLocaleString("zh-TW",{hour12:false});}
+const leadCache={},catSel={new:"全部",contacted:"全部"};
 async function loadLeads(status){const list=await api("/api/leads?status="+status);if(!Array.isArray(list))return;
-  const box=$("list-"+status);
+  leadCache[status]=list;renderLeads(status);}
+function renderLeads(status){const list=leadCache[status]||[],box=$("list-"+status);
   if(!list.length){box.innerHTML='<div class="card muted">暫時沒有資料</div>';return;}
-  box.innerHTML=`<div class="muted" style="margin-bottom:8px">共 ${list.length} 人</div>`+list.map(l=>`
-  <div class="card lead"><div class="top"><div><b>${esc(l.nickname)}</b>
+  const counts={};list.forEach(l=>{const c=l.category||"未分類";counts[c]=(counts[c]||0)+1;});
+  const cats=Object.keys(counts).sort((a,b)=>(a==="未分類"||a==="其他")-(b==="未分類"||b==="其他")||counts[b]-counts[a]);
+  if(catSel[status]!=="全部"&&!counts[catSel[status]])catSel[status]="全部";
+  const sel=catSel[status],shown=sel==="全部"?list:list.filter(l=>(l.category||"未分類")===sel);
+  const chip=(name,n)=>`<button class="chip ${sel===name?"on":""}" onclick="catSel['${status}']=this.dataset.c;renderLeads('${status}')" data-c="${esc(name)}">${esc(name)}（${n}）</button>`;
+  box.innerHTML=`<div class="card" style="padding:12px">${chip("全部",list.length)}${cats.map(c=>chip(c,counts[c])).join("")}
+    ${counts["未分類"]?`<button class="btn sm" onclick="reclass(this)">AI 給未分類的客戶分類</button>`:""}</div>`+shown.map(l=>`
+  <div class="card lead"><div class="top"><div><span class="tag">${esc(l.category||"未分類")}</span> <b>${esc(l.nickname)}</b>
     <span class="muted">· ${PN[l.platform]||l.platform} · ${fmt(l.comment_time)} ${l.ip_location?"· "+esc(l.ip_location):""}</span></div>
     <div class="score">${l.score??"-"}</div></div>
   <div class="content">${esc(l.content)}</div>
@@ -142,8 +175,10 @@ async function loadLeads(status){const list=await api("/api/leads?status="+statu
     <a class="btn sm gray" href="${esc(l.post_url)}" target="_blank">打開原視頻/筆記</a>
     ${status==="new"?`<button class="btn sm green" onclick="act(${l.id},'contacted','new')">標記已聯繫</button>`:""}
     <button class="btn sm red" onclick="if(confirm('標記為拒絕後，這個人的資料會被刪除，以後也不會再出現。確定？'))act(${l.id},'rejected','${status}')">對方拒絕了</button>
-    <button class="btn sm gray" onclick="act(${l.id},'delete','${status}')">不合適，刪除</button></div>
+    <button class="btn sm gray" onclick="act(${l.id},'bad','${status}')">不合適，刪除</button></div>
   </div>`).join("");}
+async function reclass(btn){const r=await post("/api/reclassify",{only_missing:true},btn);
+  if(r.ok){toast("AI 正在分類，完成後重新打開這一頁即可");running=true;refreshButtons();}}
 async function loadKw(){const rows=await api("/api/keywords");if(!Array.isArray(rows))return;
   $("kwtable").innerHTML='<tr style="text-align:left"><th>平台</th><th>搜索詞</th><th>搜過幾次</th><th>找到人數</th><th>狀態</th></tr>'+
   (rows.length?rows.map(r=>`<tr style="border-top:1px solid #eee"><td>${PN[r.platform]||r.platform}</td><td>${esc(r.keyword)}</td><td>${r.runs}</td><td>${r.leads}</td>
