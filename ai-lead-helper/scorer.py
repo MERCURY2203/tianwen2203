@@ -1,5 +1,6 @@
 """AI 部分：規劃搜索詞、挑選視頻、理解評論。用 DeepSeek。"""
 import json, requests
+from i18n import T, ai_lang_name, current
 
 API = "https://api.deepseek.com/chat/completions"
 
@@ -52,15 +53,16 @@ def plan_keywords(ai, platform_name, regions, seeds, good, bad, log):
 如果目標地區不是「不限」，其中一部分詞要自然地帶上地名（省或主要城市）。
 把最可能找到客戶的排在前面。
 
+搜索詞本身一定用簡體中文（平台用戶用中文搜索）；"thinking" 用{ai_lang_name()}寫。
 只輸出 JSON：{{"thinking":"一兩句話說明你對客戶的理解","keywords":[{{"kw":"搜索詞","type":"痛點/求助/場景/品類"}}]}}，共 15–20 個。"""
     try:
         d = _ask(ai, prompt, temperature=0.5)
         if d.get("thinking"):
-            log("AI 對客戶的理解：" + str(d["thinking"])[:150])
+            log(T("AI 對客戶的理解：") + str(d["thinking"])[:150])
         kws = [x.get("kw") if isinstance(x, dict) else x for x in d.get("keywords", [])]
         return _clean_words(kws, set(bad), 20)
     except Exception as e:
-        log(f"AI 規劃搜索詞失敗：{e}")
+        log(T("AI 規劃搜索詞失敗：{err}", err=e))
         return []
 
 
@@ -76,7 +78,7 @@ def pick_suggestions(ai, suggestions, used, log):
     try:
         return _clean_words(_ask(ai, prompt).get("keep", []), used, 5)
     except Exception as e:
-        log(f"AI 挑選聯想詞失敗：{e}")
+        log(T("AI 挑選聯想詞失敗：{err}", err=e))
         return []
 
 
@@ -92,7 +94,7 @@ def learn_keywords(ai, lead_texts, used, log):
     try:
         return _clean_words(_ask(ai, prompt, temperature=0.5).get("keywords", []), used, 5)
     except Exception as e:
-        log(f"AI 學習新搜索詞失敗：{e}")
+        log(T("AI 學習新搜索詞失敗：{err}", err=e))
         return []
 
 
@@ -120,7 +122,7 @@ def judge_posts(ai, posts, regions, log):
         keep = [int(i) for i in _ask(ai, prompt).get("keep", [])]
         return [posts[i] for i in keep if 0 <= i < len(posts)]
     except Exception as e:
-        log(f"AI 判斷視頻相關性失敗，改為全部查看：{e}")
+        log(T("AI 判斷視頻相關性失敗，改為全部查看：{err}", err=e))
         return posts
 
 
@@ -134,6 +136,12 @@ def _examples(ai):
     return t
 
 
+def _opener_lang(ai):
+    if ai.get("opener_lang") == "ui":
+        return f"用{ai_lang_name()}寫"
+    return "用評論者本人使用的語言寫（他用中文就用中文，用英語就用英語）"
+
+
 def judge_comments(ai, comments, post_title):
     """返回 [(評論, 分數, 理由, 開場白)]，只包含符合條件的。出錯時拋出異常。"""
     out = []
@@ -144,7 +152,8 @@ def judge_comments(ai, comments, post_title):
                   f"{RULES}\n\n{_examples(ai)}\n評論：\n{lines}\n\n"
                   '逐條判斷，只輸出 JSON：{"results":[{"i":編號,"match":true或false,'
                   '"score":0到100的把握程度,"reason":"一句話說明這人想要什麼",'
-                  '"opener":"如果match，寫一句自然、針對他評論內容、不硬推銷的開場白"}]}')
+                  '"opener":"如果match，寫一句自然、針對他評論內容、不硬推銷的開場白"}]}\n'
+                  f'語言要求："reason" 用{ai_lang_name()}寫；"opener" {_opener_lang(ai)}。')
         d = _ask(ai, prompt)
         for x in d.get("results", []):
             i = int(x.get("i", -1))
@@ -164,13 +173,13 @@ def polish(ai, text):
 - 「常說的話」要寫成真實評論區口吻的例句（8–12 句）
 - 另外給這份畫像起一個 4–10 字的短名稱，方便用戶區分不同畫像找到的客戶
 - 「要排除的人」要具體
-- 用繁體中文
+- 用{ai_lang_name()}寫（說明書裡引用的評論例句可以保留中文原話）
 
 用戶的描述：
 {text}
 
 只輸出 JSON：
-{{"template":"完整的說明書文字，用以下標題分段：【我賣什麼】【目標客戶】【他們的處境和痛點】【他們在評論區常說的話】【要排除的人】【其他條件】",
+{{"template":"完整的說明書文字，用以下標題分段：【我賣什麼】【目標客戶】【他們的處境和痛點】【他們在評論區常說的話】【要排除的人】【其他條件】（標題也用{ai_lang_name()}）",
 "name":"畫像短名稱",
 "suggestions":["建議用戶補充的資訊1","..."]}}"""
     d = _ask(ai, prompt, temperature=0.4, timeout=120)

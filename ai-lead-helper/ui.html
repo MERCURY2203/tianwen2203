@@ -51,7 +51,11 @@ a{color:#2563eb}
 .pager .btn{margin:0}
 @media(max-width:800px){main{padding:12px}nav{overflow-x:auto}nav button{white-space:nowrap;padding:12px 10px}.lv{grid-template-columns:minmax(0,1fr)}.bar select{flex:1}.side{position:static}.glist{max-height:200px}}
 </style></head><body>
-<header>AI 獲客助手 <span style="font-size:13px;opacity:.6">v{{VERSION}}</span></header>
+<header style="display:flex;align-items:center;gap:12px"><span>AI 獲客助手 <span style="font-size:13px;opacity:.6">v{{VERSION}}</span></span>
+  <label style="margin:0 0 0 auto;font-size:14px;font-weight:normal;display:flex;align-items:center;gap:6px">🌐
+  <select id="lang" style="width:auto;padding:4px 8px" onchange="setLang(this.value)">
+    <option value="zh-Hant">繁體中文</option><option value="zh-Hans">简体中文</option><option value="en">English</option><option value="ja">日本語</option>
+  </select></label></header>
 <div id="offline" hidden>⚠ 連不上程序。請確認黑色視窗還開著；如果關了，請重新雙擊「啟動.bat」。</div>
 <div id="toast" hidden></div>
 <nav>
@@ -106,6 +110,9 @@ a{color:#2563eb}
     <div class="hint" id="fbinfo"></div>
     <button class="btn sm gray" onclick="clearFb(this)">清空學習例子</button>
     <div class="hint" style="margin-top:8px">每份說明書的搜索詞記錄和學習例子是分開的：改了說明書並保存後，程序就按新說明書重新規劃，不會沿用舊的。</div>
+    <label>開場白語言</label>
+    <select id="opener_lang" style="width:auto"><option value="comment">跟隨對方評論的語言（推薦）</option><option value="ui">跟隨界面語言</option></select>
+    <div class="hint">開場白是發給客戶看的，建議用對方的語言。</div>
     <div class="row">
       <div><label>DeepSeek API Key</label><input id="api_key" type="password"></div>
       <div><label>AI 模型</label><select id="model"><option value="deepseek-chat">deepseek-chat（快、便宜）</option><option value="deepseek-reasoner">deepseek-reasoner（更仔細、較慢）</option></select></div>
@@ -150,10 +157,10 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="settings")loadFb();
 });
 async function loadSettings(){const s=await api("/api/settings");if(!s||s.ok===false)return;
-  ["desc","api_key","model","min_score","keep_days","min_comments"].forEach(k=>$(k).value=s[k]??"");
+  ["desc","api_key","model","min_score","keep_days","min_comments","opener_lang"].forEach(k=>$(k).value=s[k]??"");
   $("profile_name").value=s.profile_name||"";$("learn").checked=!!s.learn;snapSettings();loadFb();}
 let savedSnap="";
-function curSettings(){return JSON.stringify(["desc","profile_name","api_key","model","min_score","keep_days","min_comments"].map(k=>$(k).value)+$("learn").checked);}
+function curSettings(){return JSON.stringify(["desc","profile_name","api_key","model","min_score","keep_days","min_comments","opener_lang"].map(k=>$(k).value)+$("learn").checked);}
 function snapSettings(){savedSnap=curSettings();}
 function settingsDirty(){return savedSnap!==""&&curSettings()!==savedSnap;}
 async function clearOld(btn){if(!confirm("刪除以前其他說明書留下的搜索詞記錄和學習例子？（現在這份不受影響）"))return;
@@ -169,7 +176,7 @@ async function polishIt(btn){
   $("sugbox").innerHTML=r.suggestions&&r.suggestions.length?"<b>建議補充（寫進上面的大白話再潤色一次，或直接改說明書）：</b><br>"+r.suggestions.map(x=>"・"+esc(x)).join("<br>"):"";
   toast("已生成，檢查一下沒問題就按「保存設定」");}
 async function saveSettings(btn){const r=await post("/api/settings",{desc:$("desc").value,api_key:$("api_key").value.trim(),
-  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value,profile_name:$("profile_name").value,learn:$("learn").checked},btn);
+  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value,profile_name:$("profile_name").value,opener_lang:$("opener_lang").value,learn:$("learn").checked},btn);
   if(r.ok){$("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);snapSettings();loadFb();}
   return r.ok;}
 async function loginP(btn){const r=await post("/api/login",{platform:$("platform").value},btn);
@@ -271,5 +278,10 @@ function copyText(t){const done=()=>toast("已複製");
   function fallback(){const ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();
     try{document.execCommand("copy");done();}catch(e){prompt("請手動複製：",t);}ta.remove();}}
 window.addEventListener("error",e=>toast("頁面出錯："+e.message));
+// 語言：選了就保存並重新載入整頁
+$("lang").value="{{LANG}}";
+async function setLang(v){
+  if(settingsDirty()&&!confirm("「設定」裡有修改還沒保存，程序會用舊的說明書。"))return $("lang").value="{{LANG}}";
+  const r=await post("/api/settings",{lang:v});if(r.ok)location.reload();}
 loadSettings();poll();
 </script></body></html>
