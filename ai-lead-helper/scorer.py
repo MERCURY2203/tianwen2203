@@ -124,14 +124,6 @@ def judge_posts(ai, posts, regions, log):
         return posts
 
 
-def _cat_rule(ai):
-    cats = ai.get("categories") or []
-    if not cats:
-        return ""
-    return ("客戶類型只能從這些裡選一個（意思最接近的）：" + "、".join(cats) +
-            "。都不像就填「其他」。\n")
-
-
 def _examples(ai):
     good, bad = ai.get("examples") or ([], [])
     t = ""
@@ -143,52 +135,22 @@ def _examples(ai):
 
 
 def judge_comments(ai, comments, post_title):
-    """返回 [(評論, 分數, 理由, 開場白, 類型)]，只包含符合條件的。出錯時拋出異常。"""
+    """返回 [(評論, 分數, 理由, 開場白)]，只包含符合條件的。出錯時拋出異常。"""
     out = []
     for s in range(0, len(comments), 15):
         batch = comments[s:s + 15]
         lines = "\n".join(f"{i}. {c['content']}" for i, c in enumerate(batch))
         prompt = (f"我的目標客戶（說明書）：\n{ai['desc']}\n\n這些評論來自一個視頻/筆記，主題是：{post_title or '（無標題）'}\n\n"
-                  f"{RULES}\n\n{_examples(ai)}{_cat_rule(ai)}\n評論：\n{lines}\n\n"
+                  f"{RULES}\n\n{_examples(ai)}\n評論：\n{lines}\n\n"
                   '逐條判斷，只輸出 JSON：{"results":[{"i":編號,"match":true或false,'
-                  '"score":0到100的把握程度,"category":"客戶類型","reason":"一句話說明這人想要什麼",'
+                  '"score":0到100的把握程度,"reason":"一句話說明這人想要什麼",'
                   '"opener":"如果match，寫一句自然、針對他評論內容、不硬推銷的開場白"}]}')
         d = _ask(ai, prompt)
         for x in d.get("results", []):
             i = int(x.get("i", -1))
             if 0 <= i < len(batch) and x.get("match") is True:
                 out.append((batch[i], int(x.get("score", 0)), str(x.get("reason", "")),
-                            str(x.get("opener", "")), _fix_cat(ai, x.get("category"))))
-    return out
-
-
-def _fix_cat(ai, cat):
-    cats = ai.get("categories") or []
-    cat = str(cat or "").strip()
-    if not cats:
-        return cat or "其他"
-    if cat in cats:
-        return cat
-    for c in cats:  # AI 寫得稍有不同時，對回最接近的
-        if c in cat or cat in c:
-            return c
-    return "其他"
-
-
-def classify(ai, leads):
-    """給已有的客戶補上類型。返回 [(id, 類型)]。"""
-    out = []
-    for s in range(0, len(leads), 20):
-        batch = leads[s:s + 20]
-        lines = "\n".join(f"{i}. {l['content'][:100]}（AI 之前的判斷：{l.get('reason') or ''}）"
-                           for i, l in enumerate(batch))
-        prompt = (f"我的目標客戶說明書：\n{ai['desc']}\n\n{_cat_rule(ai)}\n以下是已經找到的客戶評論：\n{lines}\n\n"
-                  '給每條歸類，只輸出 JSON：{"results":[{"i":編號,"category":"類型"}]}')
-        d = _ask(ai, prompt)
-        for x in d.get("results", []):
-            i = int(x.get("i", -1))
-            if 0 <= i < len(batch):
-                out.append((batch[i]["id"], _fix_cat(ai, x.get("category"))))
+                            str(x.get("opener", ""))))
     return out
 
 
@@ -200,7 +162,7 @@ def polish(ai, text):
 要求：
 - 理解他的意思並補全合理的細節，但不要編造他的產品功能、價格等事實；不確定的地方放進「建議補充」
 - 「常說的話」要寫成真實評論區口吻的例句（8–12 句）
-- 「客戶類型」分 3–6 類，每類一個 2–6 字的短名稱，以及怎麼認出這類人
+- 另外給這份畫像起一個 4–10 字的短名稱，方便用戶區分不同畫像找到的客戶
 - 「要排除的人」要具體
 - 用繁體中文
 
@@ -208,10 +170,10 @@ def polish(ai, text):
 {text}
 
 只輸出 JSON：
-{{"template":"完整的說明書文字，用以下標題分段：【我賣什麼】【目標客戶】【他們的處境和痛點】【他們在評論區常說的話】【客戶類型】【要排除的人】【其他條件】",
-"categories":["類型名稱1","類型名稱2"],
+{{"template":"完整的說明書文字，用以下標題分段：【我賣什麼】【目標客戶】【他們的處境和痛點】【他們在評論區常說的話】【要排除的人】【其他條件】",
+"name":"畫像短名稱",
 "suggestions":["建議用戶補充的資訊1","..."]}}"""
     d = _ask(ai, prompt, temperature=0.4, timeout=120)
     return {"template": str(d.get("template", "")).strip(),
-            "categories": [str(c).strip() for c in d.get("categories", []) if str(c).strip()][:8],
+            "name": str(d.get("name", "")).strip()[:20],
             "suggestions": [str(x) for x in d.get("suggestions", [])][:6]}

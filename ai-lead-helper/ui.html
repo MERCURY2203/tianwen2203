@@ -6,7 +6,7 @@ header{background:#1f2937;color:#fff;padding:14px 24px;font-size:20px}
 nav{display:flex;gap:4px;padding:0 24px;background:#fff;border-bottom:1px solid #ddd}
 nav button{border:0;background:none;padding:12px 18px;font-size:15px;cursor:pointer;border-bottom:3px solid transparent}
 nav button.on{border-color:#2563eb;color:#2563eb;font-weight:bold}
-main{padding:20px 24px;max-width:1100px}
+main{padding:20px 24px;max-width:1280px}
 .card{background:#fff;border-radius:10px;padding:18px;margin-bottom:16px;box-shadow:0 1px 3px #0001}
 label{display:block;margin:10px 0 4px;font-weight:bold}
 input,select,textarea{width:100%;box-sizing:border-box;padding:8px;font-size:15px;border:1px solid #ccc;border-radius:6px}
@@ -26,6 +26,30 @@ a{color:#2563eb}
 #offline{background:#dc2626;color:#fff;padding:10px 24px;font-weight:bold}
 #toast{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:10px 20px;border-radius:8px;z-index:9;box-shadow:0 4px 12px #0003}
 .btn:disabled{opacity:.45;cursor:not-allowed}a.btn{text-decoration:none;display:inline-block}
+
+/* 客戶列表：左邊畫像、右邊客戶 */
+.lv{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+.lv>div{min-width:0}
+.side{background:#fff;border-radius:10px;box-shadow:0 1px 3px #0001;padding:12px;position:sticky;top:12px}
+.side input{margin-bottom:8px}
+.glist{max-height:calc(100vh - 220px);overflow:auto}
+.g{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;cursor:pointer;font-size:14px}
+.g:hover{background:#f1f5f9}.g.on{background:#2563eb;color:#fff}
+.g .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.g .n{opacity:.7;flex:none}
+.g.cur .nm::after{content:" ·目前";font-size:12px;opacity:.7}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border-radius:10px;box-shadow:0 1px 3px #0001;padding:10px 12px;margin-bottom:10px}
+.bar input[type=search]{flex:1;min-width:180px;width:auto}.bar select{width:auto}
+.lrow{background:#fff;border-radius:8px;box-shadow:0 1px 2px #0001;margin-bottom:8px;padding:10px 12px;border-left:4px solid #2563eb}
+.lrow .l1{display:flex;align-items:center;gap:8px}
+.lrow .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lrow .sc{font-weight:bold;color:#2563eb;font-size:18px;flex:none}
+.lrow .txt{margin:6px 0 6px 26px;font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lrow .ops{margin-left:26px;display:flex;flex-wrap:wrap;gap:4px}
+.lrow .ops .btn{margin:0}
+.lrow .more{margin:8px 0 0 26px;font-size:14px}
+.pager{display:flex;gap:6px;align-items:center;justify-content:center;margin:12px 0}
+.pager .btn{margin:0}
+@media(max-width:800px){main{padding:12px}nav{overflow-x:auto}nav button{white-space:nowrap;padding:12px 10px}.lv{grid-template-columns:minmax(0,1fr)}.bar select{flex:1}.side{position:static}.glist{max-height:200px}}
 </style></head><body>
 <header>AI 獲客助手 <span style="font-size:13px;opacity:.6">v{{VERSION}}</span></header>
 <div id="offline" hidden>⚠ 連不上程序。請確認黑色視窗還開著；如果關了，請重新雙擊「啟動.bat」。</div>
@@ -57,8 +81,8 @@ a{color:#2563eb}
   </div>
   <div class="card"><b>運行記錄</b> <span id="state" class="muted"></span><div id="logs"></div></div>
 </section>
-<section id="new" hidden><div id="list-new"></div></section>
-<section id="contacted" hidden><div id="list-contacted"></div></section>
+<section id="new" hidden><div id="list-new" class="lv"></div></section>
+<section id="contacted" hidden><div id="list-contacted" class="lv"></div></section>
 <section id="kw" hidden>
   <div class="card"><div class="hint">程序會記住每個搜索詞的成效。找到過客戶的詞下次優先用；從沒找到人的詞下次自動跳過。</div>
     <div class="hint">這裡只顯示<b>目前這份客戶說明書</b>的記錄。</div>
@@ -76,8 +100,8 @@ a{color:#2563eb}
   <div class="card">
     <label>② 客戶說明書（AI 靠它規劃搜索詞、判斷和分類客戶；可以直接修改）</label>
     <textarea id="desc" rows="14" placeholder="可以用上面的「AI 潤色」自動生成，也可以自己寫"></textarea>
-    <label>客戶類型（用逗號分隔，找到的客戶會按這些分類）</label>
-    <input id="categories" placeholder="例如：想買的，在比價的，有困擾的">
+    <label>畫像名稱（找到的客戶會按畫像分組顯示）</label>
+    <input id="profile_name" maxlength="20" placeholder="例如：想學日語的上班族　不填就用說明書開頭幾個字">
     <label style="font-weight:normal;margin-top:12px"><input id="learn" type="checkbox" style="width:auto"> <b>從我的標記中學習</b>：「標記已聯繫」當好例子，「不合適」當壞例子，給 AI 參考</label>
     <div class="hint" id="fbinfo"></div>
     <button class="btn sm gray" onclick="clearFb(this)">清空學習例子</button>
@@ -127,9 +151,9 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
 });
 async function loadSettings(){const s=await api("/api/settings");if(!s||s.ok===false)return;
   ["desc","api_key","model","min_score","keep_days","min_comments"].forEach(k=>$(k).value=s[k]??"");
-  $("categories").value=(s.categories||[]).join("，");$("learn").checked=!!s.learn;snapSettings();loadFb();}
+  $("profile_name").value=s.profile_name||"";$("learn").checked=!!s.learn;snapSettings();loadFb();}
 let savedSnap="";
-function curSettings(){return JSON.stringify(["desc","categories","api_key","model","min_score","keep_days","min_comments"].map(k=>$(k).value)+$("learn").checked);}
+function curSettings(){return JSON.stringify(["desc","profile_name","api_key","model","min_score","keep_days","min_comments"].map(k=>$(k).value)+$("learn").checked);}
 function snapSettings(){savedSnap=curSettings();}
 function settingsDirty(){return savedSnap!==""&&curSettings()!==savedSnap;}
 async function clearOld(btn){if(!confirm("刪除以前其他說明書留下的搜索詞記錄和學習例子？（現在這份不受影響）"))return;
@@ -138,14 +162,14 @@ async function loadFb(){const f=await api("/api/feedback");if(f&&f.good!==undefi
   $("fbinfo").textContent=`目前有 ${f.good} 個好例子、${f.bad} 個壞例子（AI 每次參考最近的 12 個）。`;}
 async function clearFb(btn){if(!confirm("確定清空所有學習例子？"))return;const r=await post("/api/feedback/clear",{},btn);if(r.ok){toast("已清空");loadFb();}}
 async function polishIt(btn){
-  if($("desc").value.trim()&&!confirm("潤色結果會替換下面現有的說明書和客戶類型，確定？"))return;
+  if($("desc").value.trim()&&!confirm("潤色結果會替換下面現有的說明書和畫像名稱，確定？"))return;
   const r=await post("/api/polish",{text:$("rough").value,api_key:$("api_key").value.trim()},btn);
   if(!r.ok)return;
-  $("desc").value=r.template;$("categories").value=(r.categories||[]).join("，");
+  $("desc").value=r.template;if(r.name)$("profile_name").value=r.name;
   $("sugbox").innerHTML=r.suggestions&&r.suggestions.length?"<b>建議補充（寫進上面的大白話再潤色一次，或直接改說明書）：</b><br>"+r.suggestions.map(x=>"・"+esc(x)).join("<br>"):"";
   toast("已生成，檢查一下沒問題就按「保存設定」");}
 async function saveSettings(btn){const r=await post("/api/settings",{desc:$("desc").value,api_key:$("api_key").value.trim(),
-  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value,categories:$("categories").value,learn:$("learn").checked},btn);
+  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value,profile_name:$("profile_name").value,learn:$("learn").checked},btn);
   if(r.ok){$("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);snapSettings();loadFb();}
   return r.ok;}
 async function loginP(btn){const r=await post("/api/login",{platform:$("platform").value},btn);
@@ -164,40 +188,76 @@ async function poll(){try{const s=await fetch("/api/status").then(r=>r.json());
   el.textContent=s.logs.join("\n");if(atBottom)el.scrollTop=el.scrollHeight;}catch(e){$("offline").hidden=false;$("state").textContent="（未連接）";}
   setTimeout(poll,1500);}
 function fmt(t){const d=new Date(t*1000);return d.toLocaleString("zh-TW",{hour12:false});}
-const leadCache={},catSel={new:"全部",contacted:"全部"};
-async function loadLeads(status){const list=await api("/api/leads?status="+status);if(!Array.isArray(list))return;
-  leadCache[status]=list;renderLeads(status);}
-function renderLeads(status){const list=leadCache[status]||[],box=$("list-"+status);
-  if(!list.length){box.innerHTML='<div class="card muted">暫時沒有資料</div>';return;}
-  const counts={};list.forEach(l=>{const c=l.category||"未分類";counts[c]=(counts[c]||0)+1;});
-  const cats=Object.keys(counts).sort((a,b)=>(a==="未分類"||a==="其他")-(b==="未分類"||b==="其他")||counts[b]-counts[a]);
-  if(catSel[status]!=="全部"&&!counts[catSel[status]])catSel[status]="全部";
-  const sel=catSel[status],shown=sel==="全部"?list:list.filter(l=>(l.category||"未分類")===sel);
-  const chip=(name,n)=>`<button class="chip ${sel===name?"on":""}" onclick="catSel['${status}']=this.dataset.c;renderLeads('${status}')" data-c="${esc(name)}">${esc(name)}（${n}）</button>`;
-  box.innerHTML=`<div class="card" style="padding:12px">${chip("全部",list.length)}${cats.map(c=>chip(c,counts[c])).join("")}
-    ${counts["未分類"]?`<button class="btn sm" onclick="reclass(this)">AI 給未分類的客戶分類</button>`:""}</div>`+shown.map(l=>`
-  <div class="card lead"><div class="top"><div><span class="tag">${esc(l.category||"未分類")}</span> <b>${esc(l.nickname)}</b>
-    <span class="muted">· ${PN[l.platform]||l.platform} · ${fmt(l.comment_time)} ${l.ip_location?"· "+esc(l.ip_location):""}</span></div>
-    <div class="score">${l.score??"-"}</div></div>
-  <div class="content">${esc(l.content)}</div>
-  <div><b>AI 判斷：</b>${esc(l.reason)}</div>
-  <div class="opener"><b>開場白建議：</b><span id="op${l.id}">${esc(l.opener)}</span>
-    <button class="btn sm gray" onclick="copyText($('op${l.id}').textContent)">複製</button></div>
-  <div class="muted" style="margin-top:6px">來自：${esc((l.post_title||"").slice(0,60))}（關鍵詞：${esc(l.keyword)}）</div>
-  <div>${l.user_url?`<a class="btn sm" href="${esc(l.user_url)}" target="_blank">打開對方主頁</a>`:""}
-    <a class="btn sm gray" href="${esc(l.post_url)}" target="_blank">打開原視頻/筆記</a>
-    ${status==="new"?`<button class="btn sm green" onclick="act(${l.id},'contacted','new')">標記已聯繫</button>`:""}
+// ===== 客戶列表（支持大量記錄：後台分頁、搜索、按畫像分組）=====
+const LV={};
+function lvState(s){return LV[s]||(LV[s]={profile:"",q:"",sort:"score",page:1,size:20,gq:"",sel:new Set(),open:new Set(),data:null});}
+async function loadLeads(status){const st=lvState(status);
+  const qs=new URLSearchParams({status,profile:st.profile,q:st.q,sort:st.sort,page:st.page,size:st.size});
+  const d=await api("/api/leads?"+qs);if(!d||!d.items)return;
+  if(st.profile&&!d.groups.some(g=>g.id===st.profile)){st.profile="";st.page=1;return loadLeads(status);}
+  if(st.page>d.pages){st.page=d.pages;return loadLeads(status);}
+  st.data=d;renderLeads(status);}
+function renderLeads(status){const st=lvState(status),d=st.data,box=$("list-"+status);if(!d)return;
+  const firstTime=!box.querySelector(".side");
+  if(firstTime){box.innerHTML=`<div class="side"><input type="search" placeholder="搜索畫像名稱" oninput="lvState('${status}').gq=this.value;renderGroups('${status}')"><div class="glist"></div></div>
+    <div><div class="bar"><input type="search" placeholder="搜索暱稱、評論內容…" oninput="lvSearch('${status}',this.value)">
+      <select onchange="lvSet('${status}','sort',this.value)"><option value="score">按分數</option><option value="new">按評論時間（新→舊）</option><option value="found">按找到時間（新→舊）</option></select>
+      <select onchange="lvSet('${status}','size',+this.value)"><option>20</option><option>50</option><option>100</option></select><span class="muted">條/頁</span></div>
+      <div class="bar batch"></div><div class="items"></div><div class="pager"></div></div>`;}
+  renderGroups(status);
+  const items=d.items, sel=st.sel, cur=d.groups.find(g=>g.id===st.profile);
+  box.querySelector(".batch").innerHTML=`<label style="display:flex;align-items:center;gap:6px;font-weight:normal;margin:0">
+      <input type="checkbox" style="width:auto" ${items.length&&items.every(l=>sel.has(l.id))?"checked":""} onchange="lvSelAll('${status}',this.checked)">本頁全選</label>
+    <span class="muted">已選 ${sel.size} 人</span>
+    ${status==="new"?`<button class="btn sm green" ${sel.size?"":"disabled"} onclick="lvBatch('${status}','contacted',this)">標記已聯繫</button>`:""}
+    <button class="btn sm gray" ${sel.size?"":"disabled"} onclick="lvBatch('${status}','bad',this)">不合適，刪除</button>
+    <span class="muted" style="margin-left:auto">${cur?esc(cur.name)+"：":"全部："}共 ${d.total} 人${st.q?"（搜索結果）":""}</span>`;
+  box.querySelector(".items").innerHTML=items.length?items.map(l=>leadRow(status,l,!st.profile)).join(""):
+    `<div class="card muted">${st.q?"沒有符合搜索的客戶":"暫時沒有資料"}</div>`;
+  box.querySelector(".pager").innerHTML=d.pages>1?`
+    <button class="btn sm gray" ${st.page<=1?"disabled":""} onclick="lvPage('${status}',1)">首頁</button>
+    <button class="btn sm gray" ${st.page<=1?"disabled":""} onclick="lvPage('${status}',${st.page-1})">上一頁</button>
+    <span>第 ${st.page} / ${d.pages} 頁</span>
+    <button class="btn sm gray" ${st.page>=d.pages?"disabled":""} onclick="lvPage('${status}',${st.page+1})">下一頁</button>
+    <button class="btn sm gray" ${st.page>=d.pages?"disabled":""} onclick="lvPage('${status}',${d.pages})">末頁</button>`:"";}
+function renderGroups(status){const st=lvState(status),d=st.data,box=$("list-"+status);if(!d)return;
+  const gq=st.gq.trim().toLowerCase(),gs=d.groups.filter(g=>!gq||g.name.toLowerCase().includes(gq));
+  const item=(id,name,n)=>`<div class="g ${st.profile===id?"on":""} ${id&&id===d.current?"cur":""}" title="${esc(name)}" onclick="lvSet('${status}','profile','${id}')"><span class="nm">${esc(name)}</span><span class="n">${n}</span></div>`;
+  box.querySelector(".glist").innerHTML=`<div class="muted" style="margin:2px 4px 6px">客戶畫像（${d.groups.length}）</div>`+
+    item("","全部",d.all)+gs.map(g=>item(g.id,g.name,g.n)).join("")+(gs.length?"":`<div class="muted" style="padding:8px">沒有符合的畫像</div>`);}
+function leadRow(status,l,showTag){const st=lvState(status),open=st.open.has(l.id);
+  return `<div class="lrow"><div class="l1"><input type="checkbox" style="width:auto" ${st.sel.has(l.id)?"checked":""} onchange="lvSel('${status}',${l.id},this.checked)">
+    <div class="who">${showTag?`<span class="tag">${esc(l.profile_name||"舊資料")}</span> `:""}<b>${esc(l.nickname)}</b>
+      <span class="muted">· ${PN[l.platform]||l.platform} · ${fmt(l.comment_time)} ${l.ip_location?"· "+esc(l.ip_location):""}</span></div>
+    <div class="sc">${l.score??"-"}</div></div>
+  <div class="txt">${esc(l.content)}</div>
+  <div class="ops">${l.user_url?`<a class="btn sm" href="${esc(l.user_url)}" target="_blank">對方主頁</a>`:""}
+    <a class="btn sm gray" href="${esc(l.post_url)}" target="_blank">原視頻</a>
+    <button class="btn sm gray" onclick="lvToggle('${status}',${l.id})">${open?"收起":"AI 判斷 / 開場白"}</button>
+    ${status==="new"?`<button class="btn sm green" onclick="act(${l.id},'contacted','new')">已聯繫</button>`:""}
     <button class="btn sm red" onclick="if(confirm('標記為拒絕後，這個人的資料會被刪除，以後也不會再出現。確定？'))act(${l.id},'rejected','${status}')">對方拒絕了</button>
-    <button class="btn sm gray" onclick="act(${l.id},'bad','${status}')">不合適，刪除</button></div>
-  </div>`).join("");}
-async function reclass(btn){const r=await post("/api/reclassify",{only_missing:true},btn);
-  if(r.ok){toast("AI 正在分類，完成後重新打開這一頁即可");running=true;refreshButtons();}}
+    <button class="btn sm gray" onclick="act(${l.id},'bad','${status}')">不合適</button></div>
+  ${open?`<div class="more"><div><b>AI 判斷：</b>${esc(l.reason)}</div>
+    <div class="opener"><b>開場白：</b><span id="op${l.id}">${esc(l.opener)}</span> <button class="btn sm gray" onclick="copyText($('op${l.id}').textContent)">複製</button></div>
+    <div class="muted" style="margin-top:4px">來自：${esc((l.post_title||"").slice(0,80))}（搜索詞：${esc(l.keyword)}）</div></div>`:""}</div>`;}
+let lvTimer;
+function lvSearch(s,v){clearTimeout(lvTimer);lvTimer=setTimeout(()=>{const st=lvState(s);st.q=v.trim();st.page=1;st.sel.clear();loadLeads(s);},350);}
+function lvSet(s,k,v){const st=lvState(s);st[k]=v;st.page=1;st.sel.clear();loadLeads(s);}
+function lvPage(s,p){lvState(s).page=p;lvState(s).sel.clear();loadLeads(s);window.scrollTo(0,0);}
+function lvSel(s,id,on){const st=lvState(s);on?st.sel.add(id):st.sel.delete(id);renderLeads(s);}
+function lvSelAll(s,on){const st=lvState(s);st.data.items.forEach(l=>on?st.sel.add(l.id):st.sel.delete(l.id));renderLeads(s);}
+function lvToggle(s,id){const st=lvState(s);st.open.has(id)?st.open.delete(id):st.open.add(id);renderLeads(s);}
+async function lvBatch(s,action,btn){const st=lvState(s),n=st.sel.size;if(!n)return;
+  const word=action==="contacted"?"標記為已聯繫":"刪除（當作不合適）";
+  if(!confirm(`確定把選中的 ${n} 人${word}？`))return;
+  const r=await post("/api/leads/batch",{ids:[...st.sel],action},btn);
+  if(r.ok){toast(`已處理 ${n} 人`);st.sel.clear();loadLeads(s);}}
 async function loadKw(){const rows=await api("/api/keywords");if(!Array.isArray(rows))return;
   $("kwtable").innerHTML='<tr style="text-align:left"><th>平台</th><th>搜索詞</th><th>搜過幾次</th><th>找到人數</th><th>狀態</th></tr>'+
   (rows.length?rows.map(r=>`<tr style="border-top:1px solid #eee"><td>${PN[r.platform]||r.platform}</td><td>${esc(r.keyword)}</td><td>${r.runs}</td><td>${r.leads}</td>
   <td>${r.leads>0?'<span style="color:#16a34a">✓ 有效</span>':'<span style="color:#999">✗ 無效</span>'}</td></tr>`).join(""):'<tr><td class="muted">還沒有記錄</td></tr>');}
 async function resetKw(btn){const r=await post("/api/keywords/reset",{},btn);if(r.ok){toast("已清除");loadKw();}}
-async function act(id,action,status){await post("/api/lead/"+id,{action});loadLeads(status);}
+async function act(id,action,status){const r=await post("/api/lead/"+id,{action});lvState(status).sel.delete(id);if(r.ok)loadLeads(status);}
 // 複製：新舊瀏覽器都能用
 function copyText(t){const done=()=>toast("已複製");
   if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(done,()=>fallback());}else fallback();
