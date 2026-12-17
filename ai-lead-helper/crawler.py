@@ -36,6 +36,7 @@ def region_ok(ip_location, regions):
 
 
 SLEEP_SCALE = 1.0   # 只用於測試時加速
+DIAG = [None]       # 寫診斷記錄的函數（由主程序設定，只寫進運行日誌檔案，不顯示在網頁上）
 _PUMP = [None]      # 等待時用瀏覽器自己的「等待」，期間網頁傳來的數據才會被收到
 
 
@@ -94,19 +95,22 @@ def douyin_search_url(kw, days=None):
 
 def douyin_parse_search(url, data):
     out = []
-    if "/aweme/v1/web/search/" not in url or not isinstance(data, dict):
+    if "/aweme/v1/web/" not in url or "search" not in url or "sug" in url or not isinstance(data, (dict, list)):
         return out
-    for it in data.get("data") or []:
-        a = (it or {}).get("aweme_info") or {}
-        if a.get("aweme_id"):
-            poi = a.get("poi_info") or {}
-            city = (poi.get("address_info") or {}).get("city_name") or ""
-            place = " ".join(x for x in (city, poi.get("poi_name") or "") if x)
-            out.append({"id": a["aweme_id"], "title": (a.get("desc") or "")[:120], "kind": "video",
-                        "url": f"https://www.douyin.com/video/{a['aweme_id']}",
-                        "time": int(a.get("create_time") or 0),
-                        "comments": _num((a.get("statistics") or {}).get("comment_count")),
-                        "place": place})
+    seen = set()
+    for it in _walk(data):
+        a = it.get("aweme_info") if isinstance(it.get("aweme_info"), dict) else None
+        if not a or not a.get("aweme_id") or a["aweme_id"] in seen:
+            continue
+        seen.add(a["aweme_id"])
+        poi = a.get("poi_info") or {}
+        city = (poi.get("address_info") or {}).get("city_name") or ""
+        place = " ".join(x for x in (city, poi.get("poi_name") or "") if x)
+        out.append({"id": a["aweme_id"], "title": (a.get("desc") or "")[:120], "kind": "video",
+                    "url": f"https://www.douyin.com/video/{a['aweme_id']}",
+                    "time": int(a.get("create_time") or 0),
+                    "comments": _num((a.get("statistics") or {}).get("comment_count")),
+                    "place": place})
     return out
 
 
@@ -143,17 +147,40 @@ def xhs_search_url(kw, days=None):
     return f"https://www.xiaohongshu.com/search_result?keyword={quote(kw)}&source=web_search_result_notes"
 
 
+def _walk(obj, depth=0):
+    """把 JSON 裡所有的字典都找出來（不管它藏在第幾層）。"""
+    if depth > 8:
+        return
+    if isinstance(obj, dict):
+        yield obj
+        for v in obj.values():
+            yield from _walk(v, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk(v, depth + 1)
+
+
+def _is_xhs_search(url):
+    return "/api/sns/web/" in url and "search" in url and "recommend" not in url
+
+
 def xhs_parse_search(url, data):
-    out = []
-    if "/api/sns/web/v1/search/notes" not in url or not isinstance(data, dict):
+    """寬鬆讀法：只要數據裡有帶 note_card 的帖子就收，不要求固定地址和層級。"""
+    out, seen = [], set()
+    if not _is_xhs_search(url) or not isinstance(data, (dict, list)):
         return out
-    for it in (data.get("data") or {}).get("items") or []:
-        if it.get("model_type") not in (None, "note") or not it.get("id"):
+    for it in _walk(data):
+        card = it.get("note_card")
+        nid = it.get("id") or it.get("note_id") or (card or {}).get("note_id")
+        if not isinstance(card, dict) or not nid or nid in seen:
             continue
-        card = it.get("note_card") or {}
-        tok = it.get("xsec_token", "")
-        out.append({"id": it["id"], "title": (card.get("display_title") or "").strip()[:120],
-                    "url": f"https://www.xiaohongshu.com/explore/{it['id']}?xsec_token={quote(tok)}&xsec_source=pc_search",
+        if it.get("model_type") not in (None, "note"):
+            continue
+        seen.add(nid)
+        tok = it.get("xsec_token") or card.get("xsec_token") or ""
+        title = card.get("display_title") or card.get("title") or ""
+        out.append({"id": nid, "title": str(title).strip()[:120],
+                    "url": f"https://www.xiaohongshu.com/explore/{nid}?xsec_token={quote(tok)}&xsec_source=pc_search",
                     "kind": "video" if card.get("type") == "video" else "text",  # 圖文帖 / 視頻帖
                     "time": 0,
                     "comments": _num((card.get("interact_info") or {}).get("comment_count")),
@@ -302,6 +329,42 @@ class Runner:
         self.opened = 0
         self.pool = ThreadPoolExecutor(max_workers=2)  # 一邊瀏覽一邊讓 AI 判斷
         self.page = None
+        self.diag, self.diag_on, self.diag_written = [], False, False
+
+    # ---- 收數據 ----
+    def on_request(self, q):
+        url = q.url
+        if "reply" in url:
+            return
+        if any(w in url for w in WATCH) or (("/api/sns/web/" in url or "/aweme/v1/web/" in url) and "search" in url):
+            self.responses.append(q)
+        if self.diag_on and ("xiaohongshu.com" in url or "douyin.com" in url) and \
+                q.resource_type in ("xhr", "fetch", "document"):
+            self.diag.append(q)
+
+    def write_diag(self, kw):
+        """後台數據讀到 0 時，把搜索期間的網頁請求摘要寫進運行日誌（只有地址和數據結構，不含個人信息）。"""
+        lines = [f"[診斷] {self.platform} 搜索「{kw}」：後台數據 0，以下是搜索期間的網頁請求"]
+        for q in self.diag[-40:]:
+            try:
+                r = q.response()
+                path = q.url.split("?")[0]
+                info = f"{q.method} {path} 狀態={r.status if r else '?'} 類型={q.resource_type}"
+                d = _json(r) if r and q.resource_type != "document" else None
+                if d is not None:
+                    if isinstance(d, dict):
+                        keys = list(d.keys())[:8]
+                        inner = d.get("data")
+                        if isinstance(inner, dict):
+                            keys.append("data:" + ",".join(list(inner.keys())[:10]))
+                        info += " JSON=" + ";".join(map(str, keys))
+                        flat = str(d)[:20000]
+                        info += f" 含note_card={'note_card' in flat} 含aweme_info={'aweme_info' in flat}"
+                lines.append("    " + info)
+            except Exception as e:
+                lines.append(f"    {q.url.split('?')[0]} （讀取失敗：{str(e)[:60]}）")
+        if DIAG[0]:
+            DIAG[0]("\n".join(lines))
 
     # ---- 小工具 ----
     def stop(self):
@@ -352,6 +415,7 @@ class Runner:
         """搜索並套用平台篩選。返回 (視頻列表, 聯想詞)。"""
         cfg, page = self.cfg, self.page
         self.responses.clear()  # 換頁前直接丟掉，不讀舊頁面的數據
+        self.diag, self.diag_on = [], True
         try:
             page.goto(cfg["search_url"](kw, self.days))
         except Exception as e:
@@ -415,6 +479,11 @@ class Runner:
             _sleep(1.5, 2.5, self.stop)
             results = self.drain()
         self.log("    " + T("畫面上讀到 {dom} 個、後台數據讀到 {api} 個帖子", dom=n_dom, api=n_api))
+        self.diag_on = False
+        if n_api == 0 and n_dom > 0 and not self.diag_written:
+            self.write_diag(kw)
+            self.diag_written = True
+            self.log("    " + T("後台數據讀到 0：已把診斷記錄寫進資料夾裡的「運行日誌.txt」，可以發給 Claude 調整"))
         sugs = self.read_suggestions(kw)
         return posts, sugs
 
@@ -599,8 +668,7 @@ class Runner:
             self.page = page
             _PUMP[0] = page.wait_for_timeout
             # 只收「已經完整下載完」的請求，半途取消的不會收，讀取時就不會卡住
-            page.on("requestfinished", lambda q: self.responses.append(q)
-                    if any(w in q.url for w in WATCH) and "reply" not in q.url else None)
+            page.on("requestfinished", self.on_request)
             tried, productive = 0, 0
             while queue and tried < MAX_KEYWORDS and not self.done():
                 kw = queue.pop(0)
