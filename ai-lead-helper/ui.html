@@ -211,7 +211,8 @@ function renderLeads(status){const st=lvState(status),d=st.data,box=$("list-"+st
     <span class="muted">已選 ${sel.size} 人</span>
     ${status==="new"?`<button class="btn sm green" ${sel.size?"":"disabled"} onclick="lvBatch('${status}','contacted',this)">標記已聯繫</button>`:""}
     <button class="btn sm gray" ${sel.size?"":"disabled"} onclick="lvBatch('${status}','bad',this)">不合適，刪除</button>
-    <span class="muted" style="margin-left:auto">${cur?esc(cur.name)+"：":"全部："}共 ${d.total} 人${st.q?"（搜索結果）":""}</span>`;
+    <span class="muted" style="margin-left:auto">${cur?esc(cur.name)+"：":"全部："}共 ${d.total} 人${st.q?"（搜索結果）":""}</span>
+    <button class="btn sm" ${d.total?"":"disabled"} onclick="lvExport('${status}')">匯出 Excel${sel.size?`（已選 ${sel.size} 人）`:""}</button>`;
   box.querySelector(".items").innerHTML=items.length?items.map(l=>leadRow(status,l,!st.profile)).join(""):
     `<div class="card muted">${st.q?"沒有符合搜索的客戶":"暫時沒有資料"}</div>`;
   box.querySelector(".pager").innerHTML=d.pages>1?`
@@ -240,6 +241,12 @@ function leadRow(status,l,showTag){const st=lvState(status),open=st.open.has(l.i
   ${open?`<div class="more"><div><b>AI 判斷：</b>${esc(l.reason)}</div>
     <div class="opener"><b>開場白：</b><span id="op${l.id}">${esc(l.opener)}</span> <button class="btn sm gray" onclick="copyText($('op${l.id}').textContent)">複製</button></div>
     <div class="muted" style="margin-top:4px">來自：${esc((l.post_title||"").slice(0,80))}（搜索詞：${esc(l.keyword)}）</div></div>`:""}</div>`;}
+function lvExport(s){const st=lvState(s),d=st.data,cur=d.groups.find(g=>g.id===st.profile);
+  const n=st.sel.size||d.total, what=st.sel.size?"勾選的":(cur?`「${cur.name}」的`:"全部畫像的");
+  if(!confirm(`匯出${what} ${n} 位客戶到 Excel？${st.q&&!st.sel.size?"\n（只匯出目前搜索結果）":""}\n\n提醒：名單含他人的個人信息，只交給負責跟進的人，對方拒絕就不要再聯繫。`))return;
+  const qs=new URLSearchParams({status:s,profile:st.profile,q:st.q,ids:[...st.sel].join(",")});
+  const a=document.createElement("a");a.href="/api/export?"+qs;a.download="";document.body.appendChild(a);a.click();a.remove();
+  toast("正在下載 Excel…");}
 let lvTimer;
 function lvSearch(s,v){clearTimeout(lvTimer);lvTimer=setTimeout(()=>{const st=lvState(s);st.q=v.trim();st.page=1;st.sel.clear();loadLeads(s);},350);}
 function lvSet(s,k,v){const st=lvState(s);st[k]=v;st.page=1;st.sel.clear();loadLeads(s);}

@@ -24,6 +24,8 @@ def init():
         cols = [r[1] for r in c.execute("PRAGMA table_info(leads)")]
         if "category" not in cols:
             c.execute("ALTER TABLE leads ADD COLUMN category TEXT")
+        if "account" not in cols:  # 抖音號 / 小紅書號
+            c.execute("ALTER TABLE leads ADD COLUMN account TEXT")
         if "profile" not in cols:  # 這位客戶是哪一份客戶畫像找到的
             c.execute("ALTER TABLE leads ADD COLUMN profile TEXT")
         c.execute("""CREATE TABLE IF NOT EXISTS profiles(
@@ -70,11 +72,11 @@ def exists(platform, comment_id):
 def add_lead(d):
     with conn() as c:
         cur = c.execute("""INSERT OR IGNORE INTO leads(platform,comment_id,user_id,nickname,
-            user_url,content,ip_location,comment_time,post_url,post_title,keyword,created_at,profile)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            user_url,content,ip_location,comment_time,post_url,post_title,keyword,created_at,profile,account)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (d["platform"], d["comment_id"], d["user_id"], d["nickname"], d["user_url"],
              d["content"], d.get("ip_location", ""), d["comment_time"], d["post_url"],
-             d["post_title"], d["keyword"], int(time.time()), d.get("profile")))
+             d["post_title"], d["keyword"], int(time.time()), d.get("profile"), d.get("account") or ""))
         return cur.lastrowid if cur.rowcount else None
 
 
@@ -248,3 +250,16 @@ def lead_groups(status):
     if none:
         groups.append({"id": "__none__", "name": "舊資料（未記錄畫像）", "n": none})
     return total, groups
+
+
+def leads_for_export(status, profile=None, q="", ids=None):
+    """匯出用：不分頁，取出符合條件的全部客戶。"""
+    where, args = _lead_filter(status, profile, q)
+    if ids:
+        where += f" AND l.id IN ({','.join('?' * len(ids))})"
+        args += list(ids)
+    with conn() as c:
+        rows = c.execute(f"""SELECT l.*, p.name AS profile_name FROM leads l
+            LEFT JOIN profiles p ON p.id=l.profile WHERE {where}
+            ORDER BY p.name, COALESCE(l.score,-1) DESC""", args).fetchall()
+    return [dict(r) for r in rows]
