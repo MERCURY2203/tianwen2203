@@ -20,6 +20,10 @@ def init():
             score INTEGER, reason TEXT, opener TEXT,
             status TEXT DEFAULT 'new', created_at INTEGER,
             UNIQUE(platform, comment_id))""")
+        # 每個搜索詞的成效，用來決定下次先搜哪些、跳過哪些
+        c.execute("""CREATE TABLE IF NOT EXISTS keywords(
+            platform TEXT, keyword TEXT, runs INTEGER DEFAULT 0, leads INTEGER DEFAULT 0,
+            last_run INTEGER, PRIMARY KEY(platform, keyword))""")
         # 拒絕名單只存加密後的帳號編號，不存其他資料
         c.execute("""CREATE TABLE IF NOT EXISTS rejected(
             user_hash TEXT PRIMARY KEY, created_at INTEGER)""")
@@ -99,3 +103,31 @@ def cleanup(keep_days):
     with conn() as c:
         n = c.execute("DELETE FROM leads WHERE created_at<?", (cutoff,)).rowcount
     return n
+
+
+def record_keyword(platform, keyword, leads):
+    with conn() as c:
+        c.execute("""INSERT INTO keywords(platform,keyword,runs,leads,last_run) VALUES(?,?,1,?,?)
+            ON CONFLICT(platform,keyword) DO UPDATE SET runs=runs+1, leads=leads+excluded.leads,
+            last_run=excluded.last_run""", (platform, keyword, leads, int(time.time())))
+
+
+def keyword_history(platform):
+    """返回 (有效詞, 無效詞)。無效 = 跑過但從沒找到人。"""
+    with conn() as c:
+        rows = c.execute("SELECT keyword,runs,leads FROM keywords WHERE platform=? "
+                         "ORDER BY leads*1.0/runs DESC", (platform,)).fetchall()
+    good = [r["keyword"] for r in rows if r["leads"] > 0]
+    bad = [r["keyword"] for r in rows if r["leads"] == 0]
+    return good, bad
+
+
+def keyword_table():
+    with conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM keywords ORDER BY leads DESC, last_run DESC LIMIT 200")]
+
+
+def clear_bad_keywords():
+    with conn() as c:
+        c.execute("DELETE FROM keywords WHERE leads=0")

@@ -4,11 +4,12 @@ from flask import Flask, request, jsonify, Response
 
 import db, crawler
 
-VERSION = "1.2"
+VERSION = "2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
-DEFAULT = {"api_key": "", "model": "deepseek-chat", "desc": "", "min_score": 70, "keep_days": 30}
+DEFAULT = {"api_key": "", "model": "deepseek-chat", "desc": "", "min_score": 70, "keep_days": 30,
+           "min_comments": 3}
 
 app = Flask(__name__)
 job = {"running": False, "name": "", "logs": [], "stop": False, "started": 0}
@@ -103,6 +104,7 @@ def save_settings():
     try:
         cfg["min_score"] = max(0, min(100, int(float(cfg["min_score"]))))
         cfg["keep_days"] = max(1, int(float(cfg["keep_days"])))
+        cfg["min_comments"] = max(0, int(float(cfg["min_comments"])))
     except (TypeError, ValueError):
         return fail("最低分數和保存天數要填數字")
     with open(CONFIG, "w", encoding="utf-8") as f:
@@ -128,10 +130,8 @@ def start():
     platform = b.get("platform")
     if platform not in crawler.PLATFORMS:
         return fail("請選擇平台")
-    keywords = [k.strip() for k in str(b.get("keywords", "")).replace("，", ",").replace("、", ",").split(",")
-                if k.strip()]
-    if not keywords:
-        return fail("請輸入關鍵詞")
+    seeds = [k.strip() for k in str(b.get("keywords", "")).replace("，", ",").replace("、", ",").split(",")
+             if k.strip()]
     try:
         days = float(b.get("days", 3))
         target = int(float(b.get("target", 50)))
@@ -146,16 +146,25 @@ def start():
 
     def task():
         if regions:
-            log("只看地區：" + "、".join(regions) + "（按評論的 IP 屬地，省級）")
+            log("只看地區：" + "、".join(regions) + "（評論按 IP 屬地篩選，省級）")
         n = db.cleanup(cfg["keep_days"])
         if n:
             log(f"已自動刪除 {n} 條超過 {cfg['keep_days']} 天的舊資料。")
-        for kw in keywords:
-            if job["stop"]:
-                break
-            crawler.crawl(platform, kw, days, target, ai, log, lambda: job["stop"], regions)
+        crawler.Runner(platform, ai, days, regions, target, seeds, bool(b.get("xhs_local")),
+                       cfg.get("min_comments", 3), log, lambda: job["stop"]).run()
     ok = run_job("找客戶", task)
     return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
+
+
+@app.get("/api/keywords")
+def keywords():
+    return jsonify(db.keyword_table())
+
+
+@app.post("/api/keywords/reset")
+def keywords_reset():
+    db.clear_bad_keywords()
+    return jsonify(ok=True)
 
 
 @app.post("/api/stop")
