@@ -61,7 +61,9 @@ a{color:#2563eb}
 <section id="contacted" hidden><div id="list-contacted"></div></section>
 <section id="kw" hidden>
   <div class="card"><div class="hint">程序會記住每個搜索詞的成效。找到過客戶的詞下次優先用；從沒找到人的詞下次自動跳過。</div>
-    <button class="btn gray" onclick="resetKw(this)">清除「無效詞」記錄（讓它們下次重新試）</button></div>
+    <div class="hint">這裡只顯示<b>目前這份客戶說明書</b>的記錄。</div>
+    <button class="btn gray" onclick="resetKw(this)">清除「無效詞」記錄（讓它們下次重新試）</button>
+    <button class="btn gray" onclick="clearOld(this)">刪除舊說明書的記錄</button></div>
   <div class="card"><table id="kwtable" style="width:100%;border-collapse:collapse"></table></div>
 </section>
 <section id="settings" hidden>
@@ -79,6 +81,7 @@ a{color:#2563eb}
     <label style="font-weight:normal;margin-top:12px"><input id="learn" type="checkbox" style="width:auto"> <b>從我的標記中學習</b>：「標記已聯繫」當好例子，「不合適」當壞例子，給 AI 參考</label>
     <div class="hint" id="fbinfo"></div>
     <button class="btn sm gray" onclick="clearFb(this)">清空學習例子</button>
+    <div class="hint" style="margin-top:8px">每份說明書的搜索詞記錄和學習例子是分開的：改了說明書並保存後，程序就按新說明書重新規劃，不會沿用舊的。</div>
     <div class="row">
       <div><label>DeepSeek API Key</label><input id="api_key" type="password"></div>
       <div><label>AI 模型</label><select id="model"><option value="deepseek-chat">deepseek-chat（快、便宜）</option><option value="deepseek-reasoner">deepseek-reasoner（更仔細、較慢）</option></select></div>
@@ -115,6 +118,7 @@ function refreshButtons(){ $("b-login").disabled=running; $("b-start").disabled=
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const PN={douyin:"抖音",xhs:"小紅書"};
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  if(!$("settings").hidden&&b.dataset.tab!=="settings"&&settingsDirty())toast("提醒：設定有修改還沒保存");
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
   document.querySelectorAll("main>section").forEach(s=>s.hidden=s.id!==b.dataset.tab);
   if(b.dataset.tab==="new"||b.dataset.tab==="contacted")loadLeads(b.dataset.tab);
@@ -123,7 +127,13 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
 });
 async function loadSettings(){const s=await api("/api/settings");if(!s||s.ok===false)return;
   ["desc","api_key","model","min_score","keep_days","min_comments"].forEach(k=>$(k).value=s[k]??"");
-  $("categories").value=(s.categories||[]).join("，");$("learn").checked=!!s.learn;loadFb();}
+  $("categories").value=(s.categories||[]).join("，");$("learn").checked=!!s.learn;snapSettings();loadFb();}
+let savedSnap="";
+function curSettings(){return JSON.stringify(["desc","categories","api_key","model","min_score","keep_days","min_comments"].map(k=>$(k).value)+$("learn").checked);}
+function snapSettings(){savedSnap=curSettings();}
+function settingsDirty(){return savedSnap!==""&&curSettings()!==savedSnap;}
+async function clearOld(btn){if(!confirm("刪除以前其他說明書留下的搜索詞記錄和學習例子？（現在這份不受影響）"))return;
+  const r=await post("/api/profile/clear_old",{},btn);if(r.ok){toast(r.msg);loadKw();}}
 async function loadFb(){const f=await api("/api/feedback");if(f&&f.good!==undefined)
   $("fbinfo").textContent=`目前有 ${f.good} 個好例子、${f.bad} 個壞例子（AI 每次參考最近的 12 個）。`;}
 async function clearFb(btn){if(!confirm("確定清空所有學習例子？"))return;const r=await post("/api/feedback/clear",{},btn);if(r.ok){toast("已清空");loadFb();}}
@@ -136,10 +146,13 @@ async function polishIt(btn){
   toast("已生成，檢查一下沒問題就按「保存設定」");}
 async function saveSettings(btn){const r=await post("/api/settings",{desc:$("desc").value,api_key:$("api_key").value.trim(),
   model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value,categories:$("categories").value,learn:$("learn").checked},btn);
-  if(r.ok){$("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);}}
+  if(r.ok){$("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);snapSettings();loadFb();}
+  return r.ok;}
 async function loginP(btn){const r=await post("/api/login",{platform:$("platform").value},btn);
   if(r.ok){running=true;refreshButtons();toast("瀏覽器正在打開，請看下方運行記錄");}}
 async function start(btn){
+  if(settingsDirty()){if(!confirm("「設定」裡有修改還沒保存，程序會用舊的說明書。\n按「確定」先自動保存再開始，按「取消」返回。"))return;
+    const ok=await saveSettings(null);if(!ok)return;}
   if(!(parseFloat($("days").value)>0))return alert("請填寫有效天數");
   const r=await post("/api/start",{platform:$("platform").value,keywords:$("keywords").value,days:$("days").value,regions:$("regions").value,target:$("target").value,xhs_local:$("xhs_local").checked},btn);
   if(r.ok){running=true;refreshButtons();toast("已開始，請看下方運行記錄");}}

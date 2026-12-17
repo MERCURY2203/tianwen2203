@@ -481,7 +481,7 @@ class Runner:
     # ---- 主循環 ----
     def run(self):
         name = self.cfg["name"]
-        good, bad = db.keyword_history(self.platform)
+        good, bad = db.keyword_history(self.platform, self.ai["profile"])
         if bad:
             self.log(f"跳過以前驗證無效的詞 {len(bad)} 個。")
         self.log("AI 正在理解你的客戶描述，規劃搜索詞…")
@@ -510,20 +510,20 @@ class Runner:
                 posts, old, few = self.prefilter(posts)
                 if not posts:
                     self.log(f"    ✗ 沒有合適的內容（{old} 個太舊、{few} 個評論太少），換下一個詞")
-                    db.record_keyword(self.platform, kw, 0)
+                    db.record_keyword(self.platform, kw, 0, self.ai["profile"])
                     continue
                 picked = self.sc.judge_posts(self.ai, posts, self.regions_raw, self.log)
                 self.log(f"    搜到 {len(posts) + old + few} 個，排除太舊 {old}、評論太少 {few}，"
                          f"AI 認為 {len(picked)} 個值得看")
                 if not picked:
                     self.log("    ✗ 都跟你的客戶無關，換下一個詞")
-                    db.record_keyword(self.platform, kw, 0)
+                    db.record_keyword(self.platform, kw, 0, self.ai["profile"])
                     continue
                 found = self.work_posts(kw, picked[:PROBE_POSTS])
                 if found and not self.done():
                     self.log(f"    這個詞有效，繼續深挖…")
                     found += self.work_posts(kw, picked[PROBE_POSTS:KW_MAX_POSTS])
-                db.record_keyword(self.platform, kw, found)
+                db.record_keyword(self.platform, kw, found, self.ai["profile"])
                 if found:
                     productive += 1
                     self.log(f"    ✓「{kw}」找到 {found} 位。累計 {len(self.saved)}/{self.target}")
