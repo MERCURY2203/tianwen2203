@@ -1,16 +1,18 @@
 # 我的項目合集
 
-和 Claude 一起做的三個項目。
+和 Claude 一起做的項目。
 
 | 資料夾 | 項目 | 說明 |
 |---|---|---|
 | [`chixuji/`](chixuji/) | **迟叙机** | 人機戀「小手機」AI 陪伴應用。多角色、共享世界觀、世界線分支、房間照片牆、像素小人。網頁版（PWA）+ Android APK，模型用 DeepSeek。 |
 | [`novel-writing/`](novel-writing/) | **世界線寫作台** | AI 寫小說工具的可試玩原型。卡密登入、按字數扣餘額、人物檔案與設定自動帶入、世界線分支、局部改寫、導出 TXT / Word。 |
 | [`badminton-booking/`](badminton-booking/) | **飛翔羽毛球館訂場** | 10 片場地的微信小程序訂場系統的可試玩原型（客戶端 + 管理後台）：按小時訂場、平/假日定價、活動商品與核銷碼、報表。 |
+| [`ai-lead-helper/`](ai-lead-helper/) | **AI 獲客助手** | 在抖音、小紅書按關鍵詞和時間範圍找評論，AI 理解視頻主題和評論意思，只留下有明確需求的潛在客戶，附主頁連結和開場白建議。Windows 本地運行，模型用 DeepSeek。 |
 
 ## 怎麼打開
 
 - **世界線寫作台**、**羽毛球館訂場**：都是單一網頁檔，下載 `index.html` 用瀏覽器打開就能看。（寫作台的「生成正文」需要在 Claude 裡打開才能用。）
+- **AI 獲客助手**：見 [`ai-lead-helper/使用說明.txt`](ai-lead-helper/使用說明.txt)，在 Windows 上雙擊 `啟動.bat`。DeepSeek 密鑰在程序的「設定」裡填，只存在自己電腦上。
 - **迟叙机**：見 [`chixuji/source/使用说明.md`](chixuji/source/使用说明.md)。DeepSeek 密鑰要自己填進 `.env`，倉庫裡沒有附。
 
 ## 注意
