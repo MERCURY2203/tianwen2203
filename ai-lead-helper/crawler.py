@@ -91,7 +91,7 @@ def douyin_parse_search(url, data):
             poi = a.get("poi_info") or {}
             city = (poi.get("address_info") or {}).get("city_name") or ""
             place = " ".join(x for x in (city, poi.get("poi_name") or "") if x)
-            out.append({"id": a["aweme_id"], "title": (a.get("desc") or "")[:120],
+            out.append({"id": a["aweme_id"], "title": (a.get("desc") or "")[:120], "kind": "video",
                         "url": f"https://www.douyin.com/video/{a['aweme_id']}",
                         "time": int(a.get("create_time") or 0),
                         "comments": _num((a.get("statistics") or {}).get("comment_count")),
@@ -141,8 +141,9 @@ def xhs_parse_search(url, data):
             continue
         card = it.get("note_card") or {}
         tok = it.get("xsec_token", "")
-        out.append({"id": it["id"], "title": (card.get("display_title") or "")[:120],
+        out.append({"id": it["id"], "title": (card.get("display_title") or "").strip()[:120],
                     "url": f"https://www.xiaohongshu.com/explore/{it['id']}?xsec_token={quote(tok)}&xsec_source=pc_search",
+                    "kind": "video" if card.get("type") == "video" else "text",  # 圖文帖 / 視頻帖
                     "time": 0,
                     "comments": _num((card.get("interact_info") or {}).get("comment_count")),
                     "place": ""})
@@ -422,7 +423,8 @@ class Runner:
             if self.stop():
                 break
             try:
-                page.mouse.move(random.randint(900, 1300), random.randint(350, 650))
+                x, y = self.comment_area()
+                page.mouse.move(x, y)
                 page.mouse.wheel(0, random.randint(900, 1600))
             except Exception:
                 break
@@ -447,6 +449,22 @@ class Runner:
                               or db.exists(self.platform, c["comment_id"])):
                         fresh.append(c)
         return fresh, old, far
+
+    COMMENT_BOX = {"xhs": [".note-scroller", "#noteContainer .interaction-container", ".comments-container"],
+                   "douyin": ["[data-e2e='comment-list']", ".comment-mainContent"]}
+
+    def comment_area(self):
+        """找到評論欄的位置（滑鼠要放在上面滾，評論才會繼續加載）。找不到就用螢幕右半邊。"""
+        for sel in self.COMMENT_BOX.get(self.platform, []):
+            try:
+                box = self.page.locator(sel).first.bounding_box(timeout=800)
+                if box and box["width"] > 50 and box["height"] > 50:
+                    return (box["x"] + box["width"] * random.uniform(0.3, 0.7),
+                            box["y"] + min(box["height"], 600) * random.uniform(0.4, 0.7))
+            except Exception:
+                continue
+        vp = self.page.viewport_size or self.page.evaluate("({width: innerWidth, height: innerHeight})")
+        return vp["width"] * random.uniform(0.6, 0.8), vp["height"] * random.uniform(0.45, 0.65)
 
     def save_hits(self, post, kw, hits):
         n = 0

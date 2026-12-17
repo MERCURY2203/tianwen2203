@@ -100,30 +100,51 @@ def learn_keywords(ai, lead_texts, used, log):
 
 # ---------------- 視頻和評論 ----------------
 
+def _short(p):
+    """標題太短，打開前看不出內容（小紅書文字帖常見）。"""
+    return len((p.get("title") or "").strip()) < 8
+
+
 def judge_posts(ai, posts, regions, log):
-    """返回值得打開的視頻/筆記（已按可能性排序）。"""
+    """返回值得打開的視頻/筆記（已按可能性排序）。
+    標題太短、AI 判斷不了的帖子不會被丟掉，會穿插排在前面，打開後再看正文。"""
     if not posts:
         return []
     region_txt = "、".join(regions) if regions else "不限"
     lines = []
     for i, p in enumerate(posts):
-        extra = []
+        extra = ["圖文帖" if p.get("kind") == "text" else "視頻帖"]
         if p.get("comments") is not None:
             extra.append(f"評論{p['comments']}條")
         if p.get("place"):
             extra.append(f"定位:{p['place']}")
-        lines.append(f"{i}. {p['title'] or '（無標題）'}" + (f"（{'，'.join(extra)}）" if extra else ""))
-    prompt = (f"目標客戶：{ai['desc']}\n目標地區：{region_txt}\n\n以下是搜索到的視頻/筆記：\n"
+        lines.append(f"{i}. {p['title'] or '（無標題）'}（{'，'.join(extra)}）")
+    prompt = (f"目標客戶：{ai['desc']}\n目標地區：{region_txt}\n\n以下是搜索到的視頻/筆記（只有標題，正文要打開才看得到）：\n"
               + "\n".join(lines) +
-              "\n\n挑出評論區「很可能」有這類客戶的內容，按可能性從高到低排列。"
-              "主題無關的、明顯是廣告的、有定位但明顯不在目標地區的，都不要選。"
-              '只輸出 JSON：{"keep":[編號,...]}')
+              "\n\n分三類：\n"
+              "- keep：評論區「很可能」有這類客戶的，按可能性從高到低排\n"
+              "- unsure：標題太短、沒有標題、看不出內容的（圖文帖常見），不要因為資訊不足就排除，放這裡\n"
+              "- 其他（主題明顯無關、明顯是廣告、有定位但明顯不在目標地區的）不用列出\n"
+              '只輸出 JSON：{"keep":[編號,...],"unsure":[編號,...]}')
     try:
-        keep = [int(i) for i in _ask(ai, prompt).get("keep", [])]
-        return [posts[i] for i in keep if 0 <= i < len(posts)]
+        d = _ask(ai, prompt)
+        keep = [int(i) for i in d.get("keep", []) if 0 <= int(i) < len(posts)]
+        unsure = [int(i) for i in d.get("unsure", []) if 0 <= int(i) < len(posts) and int(i) not in keep]
     except Exception as e:
         log(T("AI 判斷視頻相關性失敗，改為全部查看：{err}", err=e))
         return posts
+    # 保險：標題太短的帖子，AI 沒明確選的，也當作「不確定」
+    for i, p in enumerate(posts):
+        if _short(p) and i not in keep and i not in unsure:
+            unsure.append(i)
+    # 穿插：每 2 個「很可能」後面放 1 個「不確定」，讓沒標題的文字帖也有機會被打開
+    order, u = [], list(unsure)
+    for n, i in enumerate(keep, 1):
+        order.append(i)
+        if n % 2 == 0 and u:
+            order.append(u.pop(0))
+    order += u
+    return [posts[i] for i in order]
 
 
 def _examples(ai):
