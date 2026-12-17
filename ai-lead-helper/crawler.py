@@ -438,13 +438,14 @@ class Runner:
 
     def save_hits(self, post, kw, hits):
         n = 0
-        for c, score, reason, opener, category in hits:
+        for c, score, reason, opener in hits:
             if score < self.ai["min_score"] or len(self.saved) >= self.target:
                 continue
-            c.update(platform=self.platform, post_url=post["url"], post_title=post["title"][:120], keyword=kw)
+            c.update(platform=self.platform, post_url=post["url"], post_title=post["title"][:120], keyword=kw,
+                     profile=self.ai["profile"])
             lid = db.add_lead(c)
             if lid:
-                db.set_score(lid, score, reason, opener, category)
+                db.set_score(lid, score, reason, opener)
                 self.saved.append(lid)
                 self.lead_texts.append(c["content"])
                 n += 1

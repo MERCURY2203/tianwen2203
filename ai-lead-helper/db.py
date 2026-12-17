@@ -24,6 +24,10 @@ def init():
         cols = [r[1] for r in c.execute("PRAGMA table_info(leads)")]
         if "category" not in cols:
             c.execute("ALTER TABLE leads ADD COLUMN category TEXT")
+        if "profile" not in cols:  # 這位客戶是哪一份客戶畫像找到的
+            c.execute("ALTER TABLE leads ADD COLUMN profile TEXT")
+        c.execute("""CREATE TABLE IF NOT EXISTS profiles(
+            id TEXT PRIMARY KEY, name TEXT, updated_at INTEGER)""")
         # 你標記的好/壞例子（只存評論文字，用來讓 AI 學習）；profile = 屬於哪一份客戶說明書
         c.execute("""CREATE TABLE IF NOT EXISTS feedback(
             id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, content TEXT, post_title TEXT,
@@ -66,23 +70,25 @@ def exists(platform, comment_id):
 def add_lead(d):
     with conn() as c:
         cur = c.execute("""INSERT OR IGNORE INTO leads(platform,comment_id,user_id,nickname,
-            user_url,content,ip_location,comment_time,post_url,post_title,keyword,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            user_url,content,ip_location,comment_time,post_url,post_title,keyword,created_at,profile)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (d["platform"], d["comment_id"], d["user_id"], d["nickname"], d["user_url"],
              d["content"], d.get("ip_location", ""), d["comment_time"], d["post_url"],
-             d["post_title"], d["keyword"], int(time.time())))
+             d["post_title"], d["keyword"], int(time.time()), d.get("profile")))
         return cur.lastrowid if cur.rowcount else None
 
 
-def set_score(lead_id, score, reason, opener, category=None):
+def set_score(lead_id, score, reason, opener):
     with conn() as c:
-        c.execute("UPDATE leads SET score=?, reason=?, opener=?, category=? WHERE id=?",
-                  (score, reason, opener, category, lead_id))
+        c.execute("UPDATE leads SET score=?, reason=?, opener=? WHERE id=?",
+                  (score, reason, opener, lead_id))
 
 
-def set_category(lead_id, category):
+def upsert_profile(pid, name):
     with conn() as c:
-        c.execute("UPDATE leads SET category=? WHERE id=?", (category, lead_id))
+        c.execute("""INSERT INTO profiles(id,name,updated_at) VALUES(?,?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at""",
+                  (pid, name, int(time.time())))
 
 
 def get_lead(lead_id):
@@ -124,8 +130,9 @@ def clear_feedback(profile):
 
 def get_leads(status):
     with conn() as c:
-        rows = c.execute("""SELECT * FROM leads WHERE status=?
-            ORDER BY COALESCE(score,-1) DESC, comment_time DESC""", (status,)).fetchall()
+        rows = c.execute("""SELECT l.*, p.name AS profile_name FROM leads l
+            LEFT JOIN profiles p ON p.id = l.profile WHERE l.status=?
+            ORDER BY COALESCE(l.score,-1) DESC, l.comment_time DESC""", (status,)).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -199,3 +206,45 @@ def clear_old_profiles(profile):
         a = c.execute("DELETE FROM keywords WHERE profile<>?", (profile,)).rowcount
         b = c.execute("DELETE FROM feedback WHERE profile<>?", (profile,)).rowcount
     return a, b
+
+
+def _lead_filter(status, profile, q):
+    where, args = ["l.status=?"], [status]
+    if profile == "__none__":
+        where.append("(l.profile IS NULL OR l.profile NOT IN (SELECT id FROM profiles))")
+    elif profile:
+        where.append("l.profile=?")
+        args.append(profile)
+    if q:
+        where.append("(l.nickname LIKE ? OR l.content LIKE ? OR l.reason LIKE ?)")
+        args += [f"%{q}%"] * 3
+    return " AND ".join(where), args
+
+
+def leads_page(status, profile=None, q="", sort="score", page=1, size=20):
+    """分頁取客戶，篩選都在資料庫裡做，記錄再多也快。"""
+    where, args = _lead_filter(status, profile, q)
+    order = {"score": "COALESCE(l.score,-1) DESC, l.comment_time DESC",
+             "new": "l.comment_time DESC",
+             "found": "l.created_at DESC, l.id DESC"}.get(sort, "COALESCE(l.score,-1) DESC")
+    with conn() as c:
+        total = c.execute(f"SELECT COUNT(*) FROM leads l WHERE {where}", args).fetchone()[0]
+        rows = c.execute(f"""SELECT l.*, p.name AS profile_name FROM leads l
+            LEFT JOIN profiles p ON p.id=l.profile WHERE {where} ORDER BY {order}
+            LIMIT ? OFFSET ?""", args + [size, (max(1, page) - 1) * size]).fetchall()
+    return total, [dict(r) for r in rows]
+
+
+def lead_groups(status):
+    """每個畫像有多少人（給左邊列表用）。"""
+    with conn() as c:
+        rows = c.execute("""SELECT p.id, p.name, COUNT(l.id) n, MAX(l.created_at) last
+            FROM leads l JOIN profiles p ON p.id=l.profile WHERE l.status=?
+            GROUP BY p.id ORDER BY last DESC""", (status,)).fetchall()
+        none = c.execute("""SELECT COUNT(*) FROM leads l WHERE l.status=? AND
+            (l.profile IS NULL OR l.profile NOT IN (SELECT id FROM profiles))""", (status,)).fetchone()[0]
+        total = c.execute("SELECT COUNT(*) FROM leads WHERE status=?", (status,)).fetchone()[0]
+    groups = [{"id": r["id"], "name": r["name"], "n": r["n"]} for r in rows]
+    if none:
+        groups.append({"id": "__none__", "name": "舊資料（未記錄畫像）", "n": none})
+    return total, groups
