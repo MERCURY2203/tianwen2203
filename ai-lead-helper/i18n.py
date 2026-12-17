@@ -114,6 +114,8 @@ TR = {
         ("Found {n}; excluded {old} too old and {few} with few comments; AI picked {k} worth opening",
          "{n} 件ヒット。古い {old} 件・コメントが少ない {few} 件を除外し、AI が {k} 件を選びました"),
     "都跟你的客戶無關，換下一個詞": ("None are relevant to your customers. Trying the next term", "顧客と関係ある投稿がありません。次のワードへ"),
+    "畫面上讀到 {dom} 個、後台數據讀到 {api} 個帖子": ("Posts found: {dom} read from the screen, {api} from loaded data",
+                                       "画面から {dom} 件、読み込みデータから {api} 件の投稿を取得"),
     "這個詞有效，繼續深挖…": ("This term works — digging deeper…", "このワードは有効です。さらに掘り下げます…"),
     "「{kw}」找到 {n} 位。累計 {total}/{target}": ("“{kw}” found {n}. Total {total}/{target}", "「{kw}」で {n} 人。合計 {total}/{target}"),
     "新增搜索詞（優先）：": ("New search terms (tried first): ", "新しい検索ワード（優先）："),
