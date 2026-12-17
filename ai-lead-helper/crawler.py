@@ -35,11 +35,22 @@ def region_ok(ip_location, regions):
     return bool(loc) and any(r and (r in loc or loc in r) for r in regions)
 
 
+SLEEP_SCALE = 1.0   # 只用於測試時加速
+_PUMP = [None]      # 等待時用瀏覽器自己的「等待」，期間網頁傳來的數據才會被收到
+
+
 def _sleep(a, b, stop):
-    end = time.time() + random.uniform(a, b)
+    end = time.time() + random.uniform(a, b) * SLEEP_SCALE
     while time.time() < end:
         if stop():
             return
+        pump = _PUMP[0]
+        if pump:
+            try:
+                pump(300)
+                continue
+            except Exception:
+                pass
         time.sleep(0.3)
 
 
@@ -377,22 +388,80 @@ class Runner:
                 self.log("    " + T("已套用抖音篩選：發佈時間{label}", label=T(label)))
             elif urls:
                 self.log("    ⚠ " + T("抖音的時間篩選可能沒生效，改用天數在程序裡過濾"))
-        for _ in range(3):  # 往下滾，多拿幾屏結果
+        # 小步慢滑：每滑一段，同時讀「後台數據」和「畫面上看得到的帖子卡片」，兩邊合併去重
+        n_api = n_dom = 0
+        idle = 0
+        for _ in range(10):
+            before = len(posts)
             for r, d in results:
                 for p in cfg["parse_search"](r.url, d):
                     if p["id"] not in self.seen_posts:
                         self.seen_posts.add(p["id"])
                         posts.append(p)
-            if len(posts) >= 30 or self.stop():
+                        n_api += 1
+            for p in self.scan_screen():
+                if p["id"] not in self.seen_posts:
+                    self.seen_posts.add(p["id"])
+                    posts.append(p)
+                    n_dom += 1
+            idle = idle + 1 if len(posts) == before else 0
+            if len(posts) >= 40 or idle >= 3 or self.stop():  # 夠了、或連續滑幾下都沒新內容（到底了）
                 break
             try:
-                page.mouse.wheel(0, 2500)
+                page.mouse.move(*self.list_area())
+                page.mouse.wheel(0, random.randint(700, 1100))
             except Exception:
                 break
-            _sleep(2, 3.5, self.stop)
+            _sleep(1.5, 2.5, self.stop)
             results = self.drain()
+        self.log("    " + T("畫面上讀到 {dom} 個、後台數據讀到 {api} 個帖子", dom=n_dom, api=n_api))
         sugs = self.read_suggestions(kw)
         return posts, sugs
+
+    # 從畫面上直接讀帖子卡片（第一屏內容有時不經後台加載，只讀後台數據會漏）
+    SCAN_JS = r"""(plat) => {
+      const pat = plat === 'xhs'
+        ? /\/(explore|search_result|discovery\/item)\/([0-9a-f]{24})/
+        : /\/(video|note)\/(\d{8,})/;
+      const best = new Map();
+      for (const a of document.querySelectorAll('a[href]')) {
+        const m = a.href.match(pat);
+        if (!m) continue;
+        const id = m[2];
+        const card = a.closest('section, li, [class*="card"], [class*="item"]') || a;
+        const r = card.getBoundingClientRect();
+        if (r.width < 30 || r.height < 30) continue;
+        const tEl = card.querySelector('[class*="title"]');
+        const raw = (tEl && tEl.innerText.trim()) ? tEl.innerText : (plat === 'xhs' ? '' : card.innerText);
+        const text = (raw || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+        const video = plat === 'xhs' ? !!card.querySelector('[class*="play"], video') : m[1] === 'video';
+        const token = a.href.includes('xsec_token');
+        const old = best.get(id);
+        if (!old || (token && !old.token)) best.set(id, {id, href: a.href, text, video, token});
+      }
+      return [...best.values()];
+    }"""
+
+    def scan_screen(self):
+        try:
+            items = self.page.evaluate(self.SCAN_JS, self.platform)
+        except Exception:
+            return []
+        out = []
+        for it in items:
+            if self.platform == "xhs":
+                url = it["href"] if it["token"] else f"https://www.xiaohongshu.com/explore/{it['id']}"
+            else:
+                url = f"https://www.douyin.com/{'video' if it['video'] else 'note'}/{it['id']}"
+            out.append({"id": it["id"], "title": it["text"][:120], "url": url,
+                        "kind": "video" if it["video"] else "text", "time": 0, "comments": None,
+                        "place": "", "from_screen": True})
+        return out
+
+    def list_area(self):
+        """滑鼠放在畫面中間偏上（搜索結果列表）。"""
+        vp = self.page.viewport_size or self.page.evaluate("({width: innerWidth, height: innerHeight})")
+        return vp["width"] * random.uniform(0.35, 0.6), vp["height"] * random.uniform(0.4, 0.6)
 
     def prefilter(self, posts):
         """不用打開就能判斷的：太舊、評論太少。"""
@@ -528,6 +597,7 @@ class Runner:
 
         with browser_session(self.platform, self.log) as (ctx, page):
             self.page = page
+            _PUMP[0] = page.wait_for_timeout
             # 只收「已經完整下載完」的請求，半途取消的不會收，讀取時就不會卡住
             page.on("requestfinished", lambda q: self.responses.append(q)
                     if any(w in q.url for w in WATCH) and "reply" not in q.url else None)
@@ -572,6 +642,7 @@ class Runner:
                 if not queue and not self.done() and self.lead_texts:
                     queue = self.sc.learn_keywords(self.ai, self.lead_texts, used, self.log)
             closed = page.is_closed()
+            _PUMP[0] = None
         self.pool.shutdown(wait=False)
 
         if closed:
