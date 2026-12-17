@@ -49,7 +49,7 @@ def T(s, **kw):
 def translate_html(html, lang):
     """把界面頁面整頁翻譯好再送給瀏覽器。"""
     if lang == "zh-Hans":
-        return _to_hans(html)
+        return _to_hans(html).replace('<html lang="zh-Hant">', '<html lang="zh-Hans">')
     if lang not in ("en", "ja"):
         return html
     i = 0 if lang == "en" else 1
