@@ -1,6 +1,7 @@
 """抓取程序：打開你自己的瀏覽器，像人一樣慢慢瀏覽，讀取頁面本來就會加載的評論數據。
 不破解平台加密，不繞過驗證碼。遇到驗證碼時請你在瀏覽器裡手動完成。"""
-import os, time, random
+import os, sys, time, random, subprocess
+from contextlib import contextmanager
 from urllib.parse import quote
 from playwright.sync_api import sync_playwright
 
@@ -132,33 +133,70 @@ PLATFORMS = {
 
 # ---------------- 瀏覽器 ----------------
 
-def _open_browser(p, platform):
+HEADLESS = os.environ.get("LEAD_HEADLESS") == "1"  # 只用於測試
+
+
+def _install_chromium(log):
+    log("找不到可用的 Edge 瀏覽器，正在下載程序自帶的瀏覽器（只需要一次，約 150MB，請稍等幾分鐘）…")
+    env = dict(os.environ)
+    env.setdefault("PLAYWRIGHT_DOWNLOAD_HOST", "https://npmmirror.com/mirrors/playwright")
+    r = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
+                       env=env, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("瀏覽器下載失敗，請檢查網絡後再試。詳細：" + (r.stderr or r.stdout)[-300:])
+    log("瀏覽器下載完成。")
+
+
+@contextmanager
+def browser_session(platform, log):
+    """打開瀏覽器，用完一定會關閉（就算中途出錯）。"""
     profile = os.path.join(BASE, "browser_profile", platform)
     os.makedirs(profile, exist_ok=True)
-    kw = dict(user_data_dir=profile, headless=False, viewport=None,
+    kw = dict(user_data_dir=profile, headless=HEADLESS, viewport=None,
               args=["--start-maximized", "--disable-blink-features=AutomationControlled"])
-    try:
-        return p.chromium.launch_persistent_context(channel="msedge", **kw)
-    except Exception:
-        return p.chromium.launch_persistent_context(**kw)
-
-
-def login(platform, log):
-    cfg = PLATFORMS[platform]
+    log("正在打開瀏覽器…")
     with sync_playwright() as p:
-        ctx = _open_browser(p, platform)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto(cfg["home"])
-        log(f"已打開{cfg['name']}，請在瀏覽器裡登入（建議用小號）。登入完成後直接關閉瀏覽器視窗。")
+        ctx, errors = None, []
+        for attempt in ("msedge", "chromium", "install"):
+            try:
+                if attempt == "msedge":
+                    ctx = p.chromium.launch_persistent_context(channel="msedge", **kw)
+                else:
+                    if attempt == "install":
+                        _install_chromium(log)
+                    ctx = p.chromium.launch_persistent_context(**kw)
+                break
+            except Exception as e:
+                errors.append(str(e))
+                if "user data directory is already in use" in str(e).lower() or "ProcessSingleton" in str(e):
+                    raise RuntimeError("上一次打開的瀏覽器視窗還沒關閉，請先把它關掉再試。")
+        if ctx is None:
+            raise RuntimeError("打不開瀏覽器：" + errors[-1][:300])
         try:
-            page.wait_for_event("close", timeout=0)
-        except Exception:
-            pass
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.set_default_timeout(45000)
+            yield ctx, page
+        finally:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+
+
+def login(platform, log, stop):
+    cfg = PLATFORMS[platform]
+    with browser_session(platform, log) as (ctx, page):
         try:
-            ctx.close()
+            page.goto(cfg["home"])
         except Exception:
-            pass
-    log("登入狀態已保存。")
+            pass  # 網頁慢也沒關係，你可以在瀏覽器裡自己刷新
+        log(f"已打開{cfg['name']}，請在瀏覽器裡登入（建議用小號）。登入完成後直接關閉瀏覽器視窗，或按「停止」。")
+        end = time.time() + 20 * 60
+        while time.time() < end and not stop():
+            if page.is_closed() or not ctx.pages:
+                break
+            time.sleep(0.5)
+    log("登入狀態已保存。現在可以按「開始找客戶」。")
 
 
 def crawl(platform, keyword, max_days, target, ai, log, stop, regions=None):
@@ -170,11 +208,12 @@ def crawl(platform, keyword, max_days, target, ai, log, stop, regions=None):
     responses = []
     saved_ids, seen_posts = [], set()
 
-    with sync_playwright() as p:
-        ctx = _open_browser(p, platform)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    with browser_session(platform, log) as (ctx, page):
         page.on("response", lambda r: responses.append(r)
                 if ("/aweme/v1/web/" in r.url or "/api/sns/web/" in r.url) else None)
+        user_closed = lambda: page.is_closed()
+        _stop = stop
+        stop = lambda: _stop() or user_closed()
 
         def drain():
             items = list(responses)
@@ -188,7 +227,10 @@ def crawl(platform, keyword, max_days, target, ai, log, stop, regions=None):
 
         # 1. 搜索
         log(f"在{cfg['name']}搜索「{keyword}」…")
-        page.goto(cfg["search_url"](keyword))
+        try:
+            page.goto(cfg["search_url"](keyword))
+        except Exception as e:
+            log(f"搜索頁打開太慢或失敗，繼續嘗試讀取已加載的內容（{str(e)[:80]}）")
         _sleep(5, 8, stop)
         posts = []
         for _ in range(4):
@@ -199,13 +241,15 @@ def crawl(platform, keyword, max_days, target, ai, log, stop, regions=None):
                         posts.append(post)
             if len(posts) >= MAX_POSTS * 2 or stop():
                 break
-            page.mouse.wheel(0, 2500)
+            try:
+                page.mouse.wheel(0, 2500)
+            except Exception:
+                break
             _sleep(3, 5, stop)
 
         if not posts:
             log("沒有找到搜索結果。可能是：未登入、出現驗證碼、或平台改版。"
                 "如果瀏覽器裡出現驗證碼，請手動完成後再試一次。")
-            ctx.close()
             return saved_ids
 
         # 2. AI 先篩掉無關的視頻/筆記
@@ -217,14 +261,25 @@ def crawl(platform, keyword, max_days, target, ai, log, stop, regions=None):
         for i, post in enumerate(posts, 1):
             if stop() or len(saved_ids) >= target:
                 break
-            log(f"[{i}/{len(posts)}] {post['title'] or post['id']}")
+            log(f"[{i}/{len(posts)}] {(post['title'] or post['id'])[:50]}")
             drain()
-            page.goto(post["url"])
+            try:
+                page.goto(post["url"])
+            except Exception as e:
+                if stop():
+                    break
+                log(f"    這個頁面打開失敗，跳過（{str(e)[:80]}）")
+                continue
             _sleep(5, 8, stop)
             fresh, old, far, seen_c = [], 0, 0, set()
             for _ in range(6):  # 慢慢往下滾，讓評論加載
-                page.mouse.move(random.randint(900, 1300), random.randint(350, 650))
-                page.mouse.wheel(0, random.randint(800, 1500))
+                if stop():
+                    break
+                try:
+                    page.mouse.move(random.randint(900, 1300), random.randint(350, 650))
+                    page.mouse.wheel(0, random.randint(800, 1500))
+                except Exception:
+                    break
                 _sleep(2, 4, stop)
                 for url, d in drain():
                     if "/api/sns/web/v1/feed" in url and isinstance(d, dict):
@@ -265,8 +320,10 @@ def crawl(platform, keyword, max_days, target, ai, log, stop, regions=None):
                 log(f"    沒有符合條件的新評論（{old} 條太舊、{far} 條不在指定地區）")
             _sleep(4, 9, stop)  # 每個內容之間休息一下
 
-        ctx.close()
-    if stop():
+        closed_by_user = page.is_closed()  # 在程序關閉瀏覽器之前判斷
+    if closed_by_user:
+        log("瀏覽器視窗被關閉，已停止。")
+    elif _stop():
         log("已手動停止。")
     log(f"完成：本次找到 {len(saved_ids)} 位潛在客戶。")
     return saved_ids

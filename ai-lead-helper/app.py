@@ -1,52 +1,93 @@
 """AI 獲客助手：本地網頁界面。運行後在瀏覽器打開 http://127.0.0.1:5000"""
-import os, json, threading, time, webbrowser
+import os, sys, json, socket, threading, time, traceback, webbrowser
 from flask import Flask, request, jsonify, Response
 
 import db, crawler
 
+VERSION = "1.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
+LOGFILE = os.path.join(BASE, "運行日誌.txt")
 DEFAULT = {"api_key": "", "model": "deepseek-chat", "desc": "", "min_score": 70, "keep_days": 30}
 
 app = Flask(__name__)
-job = {"running": False, "logs": [], "stop": False}
+job = {"running": False, "name": "", "logs": [], "stop": False, "started": 0}
+lock = threading.Lock()
 
 
 def load_cfg():
     cfg = dict(DEFAULT)
     if os.path.exists(CONFIG):
         try:
-            cfg.update(json.load(open(CONFIG, encoding="utf-8")))
+            with open(CONFIG, encoding="utf-8") as f:
+                cfg.update(json.load(f))
         except Exception:
             pass
     return cfg
 
 
 def log(msg):
-    job["logs"].append(time.strftime("%H:%M:%S ") + msg)
+    line = time.strftime("%H:%M:%S ") + str(msg)
+    job["logs"].append(line)
     job["logs"] = job["logs"][-300:]
+    try:
+        with open(LOGFILE, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d ") + line + "\n")
+    except Exception:
+        pass
 
 
-def run_job(fn):
-    if job["running"]:
-        return False
-    job.update(running=True, stop=False, logs=[])
+def run_job(name, fn):
+    with lock:
+        if job["running"]:
+            return False
+        job.update(running=True, name=name, stop=False, logs=[], started=time.time())
 
     def wrap():
         try:
             fn()
         except Exception as e:
             log(f"出錯了：{e}")
+            try:
+                with open(LOGFILE, "a", encoding="utf-8") as f:
+                    f.write(traceback.format_exc() + "\n")
+            except Exception:
+                pass
         finally:
-            job["running"] = False
+            job.update(running=False, name="")
     threading.Thread(target=wrap, daemon=True).start()
     return True
 
 
+def fail(msg, code=200):
+    return jsonify(ok=False, msg=msg), code
+
+
+# 任何意外錯誤都用文字告訴網頁，不會「按了沒反應」
+@app.errorhandler(Exception)
+def on_error(e):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    log(f"程序內部錯誤：{e}")
+    return fail(f"程序出錯：{e}", 500)
+
+
+# 不讓瀏覽器緩存舊頁面（更新程序後馬上生效）
+@app.after_request
+def no_cache(resp):
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def body():
+    return request.get_json(silent=True) or {}
+
+
 @app.get("/")
 def index():
-    return Response(open(os.path.join(BASE, "ui.html"), encoding="utf-8").read(),
-                    mimetype="text/html")
+    with open(os.path.join(BASE, "ui.html"), encoding="utf-8") as f:
+        return Response(f.read().replace("{{VERSION}}", VERSION), mimetype="text/html")
 
 
 @app.get("/api/settings")
@@ -57,31 +98,51 @@ def get_settings():
 @app.post("/api/settings")
 def save_settings():
     cfg = load_cfg()
-    cfg.update({k: v for k, v in request.json.items() if k in DEFAULT})
-    cfg["min_score"] = int(cfg["min_score"])
-    cfg["keep_days"] = int(cfg["keep_days"])
-    json.dump(cfg, open(CONFIG, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    b = body()
+    cfg.update({k: v for k, v in b.items() if k in DEFAULT})
+    try:
+        cfg["min_score"] = max(0, min(100, int(float(cfg["min_score"]))))
+        cfg["keep_days"] = max(1, int(float(cfg["keep_days"])))
+    except (TypeError, ValueError):
+        return fail("最低分數和保存天數要填數字")
+    with open(CONFIG, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
     return jsonify(ok=True)
 
 
 @app.post("/api/login")
 def login():
-    platform = request.json["platform"]
-    ok = run_job(lambda: crawler.login(platform, log))
-    return jsonify(ok=ok, msg="" if ok else "已有任務在運行")
+    platform = body().get("platform")
+    if platform not in crawler.PLATFORMS:
+        return fail("請選擇平台")
+    ok = run_job("登入", lambda: crawler.login(platform, log, lambda: job["stop"]))
+    return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
 
 
 @app.post("/api/start")
 def start():
-    b = request.json
+    b = body()
     cfg = load_cfg()
     if not cfg["api_key"] or not cfg["desc"].strip():
-        return jsonify(ok=False, msg="請先到「設定」填寫 DeepSeek API Key 和目標客戶描述")
+        return fail("請先到「設定」填寫 DeepSeek API Key 和目標客戶描述，並按「保存設定」")
+    platform = b.get("platform")
+    if platform not in crawler.PLATFORMS:
+        return fail("請選擇平台")
+    keywords = [k.strip() for k in str(b.get("keywords", "")).replace("，", ",").replace("、", ",").split(",")
+                if k.strip()]
+    if not keywords:
+        return fail("請輸入關鍵詞")
+    try:
+        days = float(b.get("days", 3))
+        target = int(float(b.get("target", 50)))
+    except (TypeError, ValueError):
+        return fail("有效天數和人數要填數字")
+    if days <= 0 or target <= 0:
+        return fail("有效天數和人數要大於 0")
+    regions = [r.strip() for r in str(b.get("regions", "")).replace("，", ",").replace("、", ",").split(",")
+               if r.strip()]
     ai = {"desc": cfg["desc"], "key": cfg["api_key"], "model": cfg["model"],
           "min_score": cfg["min_score"]}
-
-    regions = [r.strip() for r in b.get("regions", "").replace("，", ",").replace("、", ",").split(",")
-               if r.strip()]
 
     def task():
         if regions:
@@ -89,24 +150,26 @@ def start():
         n = db.cleanup(cfg["keep_days"])
         if n:
             log(f"已自動刪除 {n} 條超過 {cfg['keep_days']} 天的舊資料。")
-        for kw in [k.strip() for k in b["keywords"].replace("，", ",").split(",") if k.strip()]:
+        for kw in keywords:
             if job["stop"]:
                 break
-            crawler.crawl(b["platform"], kw, float(b["days"]), int(b["target"]), ai,
-                          log, lambda: job["stop"], regions)
-    ok = run_job(task)
-    return jsonify(ok=ok, msg="" if ok else "已有任務在運行")
+            crawler.crawl(platform, kw, days, target, ai, log, lambda: job["stop"], regions)
+    ok = run_job("找客戶", task)
+    return jsonify(ok=True) if ok else fail(f"正在{job['name']}，請等它完成或先按「停止」")
 
 
 @app.post("/api/stop")
 def stop():
+    if not job["running"]:
+        return jsonify(ok=True, msg="目前沒有在運行的任務")
     job["stop"] = True
+    log("收到停止指令，正在收尾（最多幾秒）…")
     return jsonify(ok=True)
 
 
 @app.get("/api/status")
 def status():
-    return jsonify(running=job["running"], logs=job["logs"])
+    return jsonify(running=job["running"], name=job["name"], logs=job["logs"], version=VERSION)
 
 
 @app.get("/api/leads")
@@ -116,15 +179,49 @@ def leads():
 
 @app.post("/api/lead/<int:lid>")
 def update_lead(lid):
-    action = request.json["action"]
+    action = body().get("action")
     if action == "delete":
         db.delete_lead(lid)
-    else:
+    elif action in ("contacted", "rejected", "new"):
         db.set_status(lid, action)
+    else:
+        return fail("未知操作")
     return jsonify(ok=True)
 
 
+def disable_quick_edit():
+    """Windows 黑色視窗被滑鼠點到時會「暫停」整個程序，導致網頁按鈕全部沒反應。這裡把它關掉。"""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)
+        mode = ctypes.c_uint()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            k.SetConsoleMode(h, (mode.value & ~0x0040) | 0x0080)
+    except Exception:
+        pass
+
+
+def free_port(start=5000):
+    for port in range(start, start + 50):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    return start
+
+
 if __name__ == "__main__":
+    disable_quick_edit()
     db.init()
-    threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:5000")).start()
-    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    print(f"\n  AI 獲客助手 v{VERSION} 已啟動：{url}\n  使用期間請不要關閉這個視窗。\n")
+    threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    import logging
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)  # 不刷屏
+    app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
