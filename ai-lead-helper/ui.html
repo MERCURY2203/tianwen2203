@@ -31,6 +31,7 @@ a{color:#2563eb}
   <button data-tab="find" class="on">找客戶</button>
   <button data-tab="new">待聯繫</button>
   <button data-tab="contacted">已聯繫</button>
+  <button data-tab="kw">搜索詞成效</button>
   <button data-tab="settings">設定</button>
 </nav>
 <main>
@@ -39,11 +40,13 @@ a{color:#2563eb}
     <div class="row">
       <div><label>平台</label><select id="platform"><option value="douyin">抖音</option><option value="xhs">小紅書</option></select></div>
       <div><label>評論有效時間（最近幾天）</label><input id="days" type="number" value="3" min="0.5" step="0.5"></div>
-      <div><label>每個關鍵詞找幾人</label><input id="target" type="number" value="50" min="1" max="200"></div>
+      <div><label>這次總共找幾人</label><input id="target" type="number" value="50" min="1" max="300"></div>
     </div>
-    <label>關鍵詞（多個用逗號分隔）</label><input id="keywords" placeholder="例如：關鍵詞一，關鍵詞二">
+    <label>你想先試的關鍵詞（選填，多個用逗號分隔）</label><input id="keywords" placeholder="不填也可以：AI 會根據「設定」裡的客戶描述自己規劃搜索詞">
+    <div class="hint">AI 會理解你的客戶描述，規劃一批搜索詞，一個詞沒效果就自動換下一個，有效的詞會繼續深挖。</div>
     <label>只看地區（選填，多個用逗號分隔）</label><input id="regions" placeholder="例如：廣東，廣西　不填＝不限地區">
-    <div class="hint">按評論的 IP 屬地篩選，只能到省份（如「廣東」）。想更接近某個城市，可在關鍵詞裡加城市名。</div>
+    <div class="hint">評論按 IP 屬地篩選（只能到省份）；AI 也會在搜索詞裡帶上地名，並排除定位在外地的視頻。</div>
+    <label style="font-weight:normal"><input id="xhs_local" type="checkbox" style="width:auto"> 小紅書只看「同城」內容（平台按你登入帳號所在的城市判斷）</label>
     <div class="hint">第一次使用某個平台，請先點「登入平台」。程序運行時會打開一個瀏覽器視窗，請不要操作它；出現驗證碼時再手動完成。</div>
     <button id="b-login" class="btn gray" onclick="loginP(this)">登入平台</button>
     <button id="b-start" class="btn" onclick="start(this)">開始找客戶</button>
@@ -53,9 +56,14 @@ a{color:#2563eb}
 </section>
 <section id="new" hidden><div id="list-new"></div></section>
 <section id="contacted" hidden><div id="list-contacted"></div></section>
+<section id="kw" hidden>
+  <div class="card"><div class="hint">程序會記住每個搜索詞的成效。找到過客戶的詞下次優先用；從沒找到人的詞下次自動跳過。</div>
+    <button class="btn gray" onclick="resetKw(this)">清除「無效詞」記錄（讓它們下次重新試）</button></div>
+  <div class="card"><table id="kwtable" style="width:100%;border-collapse:collapse"></table></div>
+</section>
 <section id="settings" hidden>
   <div class="card">
-    <label>目標客戶描述（越具體越準）</label>
+    <label>目標客戶描述（越具體越準，AI 靠它規劃搜索詞和判斷客戶）</label>
     <textarea id="desc" rows="5" placeholder="寫清楚：你賣什麼、什麼樣的人會需要、他們通常會說什麼話、哪些人不要（例如同行、商家）"></textarea>
     <div class="hint">AI 會根據這段話判斷視頻是否相關、評論者是不是你的客戶。只保存在你電腦上。</div>
     <div class="row">
@@ -64,6 +72,7 @@ a{color:#2563eb}
     </div>
     <div class="row">
       <div><label>最低把握分數（0–100）</label><input id="min_score" type="number" min="0" max="100"><div class="hint">越高越精準，但找到的人越少。建議 70。</div></div>
+      <div><label>視頻最少評論數</label><input id="min_comments" type="number" min="0"><div class="hint">評論少於這個數的視頻不打開，省時間。建議 3–10。</div></div>
       <div><label>資料保存天數</label><input id="keep_days" type="number" min="1"><div class="hint">超過天數的資料自動刪除。</div></div>
     </div>
     <button class="btn" onclick="saveSettings(this)">保存設定</button> <span id="saved" class="muted"></span>
@@ -96,17 +105,18 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
   document.querySelectorAll("main>section").forEach(s=>s.hidden=s.id!==b.dataset.tab);
   if(b.dataset.tab==="new"||b.dataset.tab==="contacted")loadLeads(b.dataset.tab);
+  if(b.dataset.tab==="kw")loadKw();
 });
 async function loadSettings(){const s=await api("/api/settings");if(!s||s.ok===false)return;
-  ["desc","api_key","model","min_score","keep_days"].forEach(k=>$(k).value=s[k]??"");}
+  ["desc","api_key","model","min_score","keep_days","min_comments"].forEach(k=>$(k).value=s[k]??"");}
 async function saveSettings(btn){const r=await post("/api/settings",{desc:$("desc").value,api_key:$("api_key").value.trim(),
-  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value},btn);
+  model:$("model").value,min_score:$("min_score").value,keep_days:$("keep_days").value,min_comments:$("min_comments").value},btn);
   if(r.ok){$("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);}}
 async function loginP(btn){const r=await post("/api/login",{platform:$("platform").value},btn);
   if(r.ok){running=true;refreshButtons();toast("瀏覽器正在打開，請看下方運行記錄");}}
-async function start(btn){if(!$("keywords").value.trim())return alert("請輸入關鍵詞");
+async function start(btn){
   if(!(parseFloat($("days").value)>0))return alert("請填寫有效天數");
-  const r=await post("/api/start",{platform:$("platform").value,keywords:$("keywords").value,days:$("days").value,regions:$("regions").value,target:$("target").value},btn);
+  const r=await post("/api/start",{platform:$("platform").value,keywords:$("keywords").value,days:$("days").value,regions:$("regions").value,target:$("target").value,xhs_local:$("xhs_local").checked},btn);
   if(r.ok){running=true;refreshButtons();toast("已開始，請看下方運行記錄");}}
 async function stopJob(btn){const r=await post("/api/stop",{},btn);if(r.msg&&r.ok)toast(r.msg);}
 async function poll(){try{const s=await fetch("/api/status").then(r=>r.json());
@@ -134,6 +144,11 @@ async function loadLeads(status){const list=await api("/api/leads?status="+statu
     <button class="btn sm red" onclick="if(confirm('標記為拒絕後，這個人的資料會被刪除，以後也不會再出現。確定？'))act(${l.id},'rejected','${status}')">對方拒絕了</button>
     <button class="btn sm gray" onclick="act(${l.id},'delete','${status}')">不合適，刪除</button></div>
   </div>`).join("");}
+async function loadKw(){const rows=await api("/api/keywords");if(!Array.isArray(rows))return;
+  $("kwtable").innerHTML='<tr style="text-align:left"><th>平台</th><th>搜索詞</th><th>搜過幾次</th><th>找到人數</th><th>狀態</th></tr>'+
+  (rows.length?rows.map(r=>`<tr style="border-top:1px solid #eee"><td>${PN[r.platform]||r.platform}</td><td>${esc(r.keyword)}</td><td>${r.runs}</td><td>${r.leads}</td>
+  <td>${r.leads>0?'<span style="color:#16a34a">✓ 有效</span>':'<span style="color:#999">✗ 無效</span>'}</td></tr>`).join(""):'<tr><td class="muted">還沒有記錄</td></tr>');}
+async function resetKw(btn){const r=await post("/api/keywords/reset",{},btn);if(r.ok){toast("已清除");loadKw();}}
 async function act(id,action,status){await post("/api/lead/"+id,{action});loadLeads(status);}
 // 複製：新舊瀏覽器都能用
 function copyText(t){const done=()=>toast("已複製");

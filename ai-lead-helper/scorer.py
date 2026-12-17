@@ -1,4 +1,4 @@
-"""AI 把關：用 DeepSeek 理解視頻/筆記的主題和評論的意思，只留下真正可能是客戶的人。"""
+"""AI 部分：規劃搜索詞、挑選視頻、理解評論。用 DeepSeek。"""
 import json, requests
 
 API = "https://api.deepseek.com/chat/completions"
@@ -10,49 +10,135 @@ RULES = """判斷標準（必須嚴格）：
 - 拿不準的時候判為不符合，寧缺毋濫"""
 
 
-def _ask(api_key, model, prompt):
-    r = requests.post(API, timeout=90, headers={"Authorization": f"Bearer {api_key}"},
-                      json={"model": model, "temperature": 0,
+def _ask(ai, prompt, temperature=0, timeout=90):
+    r = requests.post(API, timeout=timeout, headers={"Authorization": f"Bearer {ai['key']}"},
+                      json={"model": ai["model"], "temperature": temperature,
                             "response_format": {"type": "json_object"},
                             "messages": [{"role": "user", "content": prompt}]})
     r.raise_for_status()
     return json.loads(r.json()["choices"][0]["message"]["content"])
 
 
-def judge_posts(posts, desc, api_key, model, log):
-    """返回跟目標客戶相關的視頻/筆記。"""
+def _clean_words(words, used, limit):
+    out = []
+    for w in words or []:
+        w = str(w).strip().strip("#").strip()
+        if 1 < len(w) <= 20 and w not in used and w not in out:
+            out.append(w)
+    return out[:limit]
+
+
+# ---------------- 搜索詞 ----------------
+
+def plan_keywords(ai, platform_name, regions, seeds, good, bad, log):
+    """理解客戶描述，按層次規劃搜索詞。good/bad 是以前跑過的有效/無效詞。"""
+    region_txt = "、".join(regions) if regions else "不限"
+    prompt = f"""你是做社交平台獲客的專家。我要在「{platform_name}」上，通過搜索找到相關視頻/筆記，再從評論區找潛在客戶。
+
+我對目標客戶的描述（請理解意思，不要照抄原句）：
+{ai['desc']}
+
+目標地區：{region_txt}
+我自己想到的詞：{('、'.join(seeds)) or '無'}
+以前驗證過有效的詞：{('、'.join(good)) or '無'}
+以前驗證過無效的詞（不要再用，也不要用意思幾乎一樣的）：{('、'.join(bad)) or '無'}
+
+請先想清楚：這些客戶是什麼人、在什麼處境下、遇到什麼問題時會去刷相關內容並在評論區留言。
+然後規劃搜索詞，像真實用戶在平台搜索框裡會打的那樣，短（2–10 個字）、口語化。按這幾類各想幾個：
+1. 痛點詞：他們遇到的問題、困擾
+2. 求助/決策詞：求推薦、哪家好、多少錢、避坑、測評、對比
+3. 場景詞、人群詞
+4. 品類詞、競品或同行常用的說法
+如果目標地區不是「不限」，其中一部分詞要自然地帶上地名（省或主要城市）。
+把最可能找到客戶的排在前面。
+
+只輸出 JSON：{{"thinking":"一兩句話說明你對客戶的理解","keywords":[{{"kw":"搜索詞","type":"痛點/求助/場景/品類"}}]}}，共 15–20 個。"""
+    try:
+        d = _ask(ai, prompt, temperature=0.5)
+        if d.get("thinking"):
+            log("AI 對客戶的理解：" + str(d["thinking"])[:150])
+        kws = [x.get("kw") if isinstance(x, dict) else x for x in d.get("keywords", [])]
+        return _clean_words(kws, set(bad), 20)
+    except Exception as e:
+        log(f"AI 規劃搜索詞失敗：{e}")
+        return []
+
+
+def pick_suggestions(ai, suggestions, used, log):
+    """從平台的聯想詞裡挑出跟客戶相關的。"""
+    cands = _clean_words(suggestions, used, 40)
+    if not cands:
+        return []
+    prompt = (f"目標客戶：{ai['desc']}\n\n以下是平台搜索框給出的聯想詞（真實用戶常搜的說法）：\n"
+              + "\n".join(cands) +
+              "\n\n挑出搜索後「評論區很可能有這類客戶」的詞，最多 5 個，無關的不要。"
+              '只輸出 JSON：{"keep":["詞",...]}')
+    try:
+        return _clean_words(_ask(ai, prompt).get("keep", []), used, 5)
+    except Exception as e:
+        log(f"AI 挑選聯想詞失敗：{e}")
+        return []
+
+
+def learn_keywords(ai, lead_texts, used, log):
+    """看已找到的客戶原話，想出新的搜索詞。"""
+    if not lead_texts:
+        return []
+    prompt = (f"目標客戶：{ai['desc']}\n\n以下是已經找到的真實潛在客戶的評論原話：\n"
+              + "\n".join(f"- {t[:80]}" for t in lead_texts[:15]) +
+              "\n\n已經搜過的詞：" + "、".join(list(used)[:60]) +
+              "\n\n參考這些人的用詞和處境，想出 5 個新的、沒搜過的搜索詞，能找到更多同類的人。"
+              '只輸出 JSON：{"keywords":["詞",...]}')
+    try:
+        return _clean_words(_ask(ai, prompt, temperature=0.5).get("keywords", []), used, 5)
+    except Exception as e:
+        log(f"AI 學習新搜索詞失敗：{e}")
+        return []
+
+
+# ---------------- 視頻和評論 ----------------
+
+def judge_posts(ai, posts, regions, log):
+    """返回值得打開的視頻/筆記（已按可能性排序）。"""
     if not posts:
         return []
-    lines = "\n".join(f"{i}. {p['title'] or '（無標題）'}" for i, p in enumerate(posts))
-    prompt = (f"我的目標客戶：{desc}\n\n以下是搜索到的視頻/筆記標題和文案。"
-              f"請判斷哪些內容的評論區「很可能」有我的目標客戶。內容主題無關、"
-              f"或明顯是廣告的不要選。\n{lines}\n\n"
+    region_txt = "、".join(regions) if regions else "不限"
+    lines = []
+    for i, p in enumerate(posts):
+        extra = []
+        if p.get("comments") is not None:
+            extra.append(f"評論{p['comments']}條")
+        if p.get("place"):
+            extra.append(f"定位:{p['place']}")
+        lines.append(f"{i}. {p['title'] or '（無標題）'}" + (f"（{'，'.join(extra)}）" if extra else ""))
+    prompt = (f"目標客戶：{ai['desc']}\n目標地區：{region_txt}\n\n以下是搜索到的視頻/筆記：\n"
+              + "\n".join(lines) +
+              "\n\n挑出評論區「很可能」有這類客戶的內容，按可能性從高到低排列。"
+              "主題無關的、明顯是廣告的、有定位但明顯不在目標地區的，都不要選。"
               '只輸出 JSON：{"keep":[編號,...]}')
     try:
-        keep = set(int(i) for i in _ask(api_key, model, prompt).get("keep", []))
-        return [p for i, p in enumerate(posts) if i in keep]
+        keep = [int(i) for i in _ask(ai, prompt).get("keep", [])]
+        return [posts[i] for i in keep if 0 <= i < len(posts)]
     except Exception as e:
         log(f"AI 判斷視頻相關性失敗，改為全部查看：{e}")
         return posts
 
 
-def judge_comments(comments, post_title, desc, api_key, model, log):
-    """返回 [(評論, 分數, 理由, 開場白)]，只包含符合條件的。"""
+def judge_comments(ai, comments, post_title):
+    """返回 [(評論, 分數, 理由, 開場白)]，只包含符合條件的。出錯時拋出異常。"""
     out = []
     for s in range(0, len(comments), 15):
         batch = comments[s:s + 15]
         lines = "\n".join(f"{i}. {c['content']}" for i, c in enumerate(batch))
-        prompt = (f"我的目標客戶：{desc}\n\n這些評論來自一個視頻/筆記，主題是：{post_title or '（無標題）'}\n\n"
+        prompt = (f"我的目標客戶：{ai['desc']}\n\n這些評論來自一個視頻/筆記，主題是：{post_title or '（無標題）'}\n\n"
                   f"{RULES}\n\n評論：\n{lines}\n\n"
                   '逐條判斷，只輸出 JSON：{"results":[{"i":編號,"match":true或false,'
                   '"score":0到100的把握程度,"reason":"一句話說明這人想要什麼",'
                   '"opener":"如果match，寫一句自然、針對他評論內容、不硬推銷的開場白"}]}')
-        try:
-            for x in _ask(api_key, model, prompt).get("results", []):
-                i = int(x.get("i", -1))
-                if 0 <= i < len(batch) and x.get("match") is True:
-                    out.append((batch[i], int(x.get("score", 0)),
-                                str(x.get("reason", "")), str(x.get("opener", ""))))
-        except Exception as e:
-            log(f"AI 判斷評論失敗，這一批跳過：{e}")
+        d = _ask(ai, prompt)
+        for x in d.get("results", []):
+            i = int(x.get("i", -1))
+            if 0 <= i < len(batch) and x.get("match") is True:
+                out.append((batch[i], int(x.get("score", 0)),
+                            str(x.get("reason", "")), str(x.get("opener", ""))))
     return out
