@@ -5,7 +5,7 @@ from flask import Flask, request, jsonify, Response, send_file
 import db, crawler, i18n
 from i18n import T
 
-VERSION = "3.2"
+VERSION = "3.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
@@ -39,6 +39,18 @@ def log(msg):
             f.write(time.strftime("%Y-%m-%d ") + line + "\n")
     except Exception:
         pass
+
+
+def diag(text):
+    """只寫進運行日誌檔案。"""
+    try:
+        with open(LOGFILE, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+    except Exception:
+        pass
+
+
+crawler.DIAG[0] = diag
 
 
 def run_job(name, fn):

@@ -116,6 +116,9 @@ TR = {
     "都跟你的客戶無關，換下一個詞": ("None are relevant to your customers. Trying the next term", "顧客と関係ある投稿がありません。次のワードへ"),
     "畫面上讀到 {dom} 個、後台數據讀到 {api} 個帖子": ("Posts found: {dom} read from the screen, {api} from loaded data",
                                        "画面から {dom} 件、読み込みデータから {api} 件の投稿を取得"),
+    "後台數據讀到 0：已把診斷記錄寫進資料夾裡的「運行日誌.txt」，可以發給 Claude 調整":
+        ("Loaded data: 0. A diagnostic note was written to 運行日誌.txt in the program folder — you can send it to Claude",
+         "読み込みデータが 0 件：診断記録をフォルダ内の「運行日誌.txt」に書き込みました。Claude に送って調整できます"),
     "這個詞有效，繼續深挖…": ("This term works — digging deeper…", "このワードは有効です。さらに掘り下げます…"),
     "「{kw}」找到 {n} 位。累計 {total}/{target}": ("“{kw}” found {n}. Total {total}/{target}", "「{kw}」で {n} 人。合計 {total}/{target}"),
     "新增搜索詞（優先）：": ("New search terms (tried first): ", "新しい検索ワード（優先）："),
