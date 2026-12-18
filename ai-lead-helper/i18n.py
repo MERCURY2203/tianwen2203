@@ -136,6 +136,8 @@ TR = {
     "（擴充詞）": (" (expanded term)", "（拡張ワード）"),
     "擴充詞連續 2 個沒效果，停止擴充，回到原計劃的搜索詞": ("Two expanded terms in a row found nobody — expansion stopped, back to the planned terms",
                                           "拡張ワードが 2 回続けて成果なし。拡張を止め、計画したワードに戻ります"),
+    "平台提示登入後才能看更多評論：請按「登入平台」重新登入一次": ("The site says you must log in to see more comments — press Log in to platform and log in again",
+                                       "ログインしないと続きのコメントが見られないようです。「ログイン」から再ログインしてください"),
     "這個詞有效，繼續深挖…": ("This term works — digging deeper…", "このワードは有効です。さらに掘り下げます…"),
     "「{kw}」找到 {n} 位。累計 {total}/{target}": ("“{kw}” found {n}. Total {total}/{target}", "「{kw}」で {n} 人。合計 {total}/{target}"),
     "新增搜索詞（優先）：": ("New search terms (tried first): ", "新しい検索ワード（優先）："),
