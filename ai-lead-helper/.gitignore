@@ -4,3 +4,6 @@ browser_profile/
 .venv/
 __pycache__/
 運行日誌.txt
+channels_calib.json
+channels_usage.json
+視頻號調試/

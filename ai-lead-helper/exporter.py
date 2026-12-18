@@ -6,7 +6,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 
-PN = {"douyin": "抖音", "xhs": "小紅書"}  # 顯示時再翻譯
+PN = {"douyin": "抖音", "xhs": "小紅書", "channels": "視頻號"}  # 顯示時再翻譯
 
 # (標題, 欄寬)
 COLS = [("序號", 6), ("客戶畫像", 16), ("平台", 7), ("暱稱", 16), ("抖音號/小紅書號", 16),
