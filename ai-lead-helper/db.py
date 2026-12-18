@@ -36,6 +36,9 @@ def init():
             created_at INTEGER, profile TEXT DEFAULT '')""")
         if "profile" not in [r[1] for r in c.execute("PRAGMA table_info(feedback)")]:
             c.execute("ALTER TABLE feedback ADD COLUMN profile TEXT DEFAULT ''")
+        # 已經讓 AI 判斷過的評論（只存編號），下次直接跳過，省時間也省 AI 費用
+        c.execute("""CREATE TABLE IF NOT EXISTS judged(
+            key TEXT PRIMARY KEY, created_at INTEGER)""")
         # 每個搜索詞的成效（每份客戶說明書各記各的）
         kcols = [r[1] for r in c.execute("PRAGMA table_info(keywords)")]
         if kcols and "profile" not in kcols:
@@ -171,6 +174,7 @@ def cleanup(keep_days):
     cutoff = int(time.time()) - int(keep_days) * 86400
     with conn() as c:
         n = c.execute("DELETE FROM leads WHERE created_at<?", (cutoff,)).rowcount
+        c.execute("DELETE FROM judged WHERE created_at<?", (cutoff,))
     return n
 
 
@@ -263,3 +267,24 @@ def leads_for_export(status, profile=None, q="", ids=None):
             LEFT JOIN profiles p ON p.id=l.profile WHERE {where}
             ORDER BY p.name, COALESCE(l.score,-1) DESC""", args).fetchall()
     return [dict(r) for r in rows]
+
+
+def _jkey(platform, comment_id):
+    return hashlib.sha1(f"{platform}:{comment_id}".encode()).hexdigest()
+
+
+def is_judged(platform, comment_id):
+    with conn() as c:
+        return c.execute("SELECT 1 FROM judged WHERE key=?", (_jkey(platform, comment_id),)).fetchone() is not None
+
+
+def mark_judged(platform, comment_ids):
+    now = int(time.time())
+    with conn() as c:
+        c.executemany("INSERT OR IGNORE INTO judged VALUES(?,?)",
+                      [(_jkey(platform, i), now) for i in comment_ids])
+
+
+def clear_judged():
+    with conn() as c:
+        c.execute("DELETE FROM judged")

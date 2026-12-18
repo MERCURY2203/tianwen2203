@@ -1,6 +1,6 @@
 """抓取程序：打開你自己的瀏覽器，像人一樣慢慢瀏覽，讀取頁面本來就會加載的評論數據。
 不破解平台加密，不繞過驗證碼。遇到驗證碼時請你在瀏覽器裡手動完成。"""
-import os, sys, time, random, subprocess
+import os, re, sys, time, random, subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from urllib.parse import quote
@@ -11,6 +11,8 @@ from i18n import T
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MAX_KEYWORDS = 25      # 一次運行最多試多少個搜索詞
+MAX_SCROLLS = 40       # 每個視頻最多滾多少次（評論讀完或連續 3 次沒新評論就提早停）
+GATE_SCORE = 75        # 新搜索詞跟客戶說明書的相關度，低於這個分數不搜
 MAX_POSTS_TOTAL = 80   # 一次運行最多打開多少個視頻/筆記
 PROBE_POSTS = 4        # 每個詞先看幾個，一個客戶都沒有就換詞
 KW_MAX_POSTS = 12      # 有效的詞最多看幾個
@@ -124,14 +126,18 @@ def _douyin_account(u):
 
 
 def douyin_parse_comments(url, data, post):
-    out = []
-    if "/aweme/v1/web/comment/list/" not in url or "reply" in url or not isinstance(data, dict):
+    """讀評論和回覆（回覆裡常有「多少錢」「求連結」）。"""
+    out, seen = [], set()
+    if "/aweme/v1/web/comment/list" not in url or not isinstance(data, (dict, list)):
         return out
-    for c in data.get("comments") or []:
-        u = c.get("user") or {}
-        uid = u.get("sec_uid") or u.get("uid") or ""
-        if not c.get("cid") or not uid:
+    for c in _walk(data):
+        u = c.get("user")
+        if not c.get("cid") or "text" not in c or not isinstance(u, dict) or c["cid"] in seen:
             continue
+        uid = u.get("sec_uid") or u.get("uid") or ""
+        if not uid:
+            continue
+        seen.add(c["cid"])
         out.append({
             "comment_id": str(c["cid"]), "user_id": uid,
             "nickname": u.get("nickname", ""),
@@ -139,6 +145,7 @@ def douyin_parse_comments(url, data, post):
             "user_url": f"https://www.douyin.com/user/{u.get('sec_uid')}" if u.get("sec_uid") else "",
             "content": c.get("text", ""), "ip_location": c.get("ip_label", ""),
             "comment_time": int(c.get("create_time") or 0),
+            "is_reply": "reply" in url or str(c.get("reply_id") or "0") not in ("0", ""),
         })
     return out
 
@@ -202,14 +209,18 @@ def xhs_parse_sug(url, data):
 
 
 def xhs_parse_comments(url, data, post):
-    out = []
-    if "/api/sns/web/v2/comment/page" not in url or not isinstance(data, dict):
+    """讀評論，以及評論裡附帶的回覆（sub_comments）和「展開回覆」加載的回覆。"""
+    out, seen = [], set()
+    if "/api/sns/web/v2/comment/" not in url or not isinstance(data, (dict, list)):
         return out
-    for c in (data.get("data") or {}).get("comments") or []:
-        u = c.get("user_info") or {}
-        uid = u.get("user_id", "")
-        if not c.get("id") or not uid:
+    for c in _walk(data):
+        u = c.get("user_info")
+        if not c.get("id") or "content" not in c or not isinstance(u, dict) or c["id"] in seen:
             continue
+        uid = u.get("user_id", "")
+        if not uid:
+            continue
+        seen.add(c["id"])
         t = int(c.get("create_time") or 0)
         if t > 10**12:  # 小紅書用毫秒
             t //= 1000
@@ -219,8 +230,18 @@ def xhs_parse_comments(url, data, post):
             "user_url": f"https://www.xiaohongshu.com/user/profile/{uid}",
             "content": c.get("content", ""), "ip_location": c.get("ip_location", ""),
             "comment_time": t,
+            "is_reply": "/sub/" in url or bool(c.get("target_comment")),
         })
     return out
+
+
+_NOISE = re.compile(r"\[[^\]]{1,8}\]|@\S+|[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]|\s")
+
+
+def meaningful(text):
+    """純表情、只有一兩個字、只是 @ 人的評論，不送去 AI。"""
+    t = _NOISE.sub("", text or "")
+    return len(t) >= 2 and re.search(r"[\w\u4e00-\u9fff]", t) is not None
 
 
 PLATFORMS = {
@@ -307,8 +328,9 @@ def login(platform, log, stop):
 
 # 只讀這些數據（其他請求一律不碰，避免卡住）
 WATCH = ("/aweme/v1/web/search/item", "/aweme/v1/web/general/search", "/aweme/v1/web/search/single",
-         "/aweme/v1/web/comment/list/", "/aweme/v1/web/search/sug",
-         "/api/sns/web/v1/search/notes", "/api/sns/web/v2/comment/page", "/api/sns/web/v1/feed",
+         "/aweme/v1/web/comment/list/", "/aweme/v1/web/comment/list/reply/", "/aweme/v1/web/search/sug",
+         "/api/sns/web/v1/search/notes", "/api/sns/web/v2/comment/page", "/api/sns/web/v2/comment/sub/page",
+         "/api/sns/web/v1/feed",
          "/api/sns/web/v1/search/recommend")
 
 class Runner:
@@ -327,15 +349,17 @@ class Runner:
         self.responses, self.seen_posts = [], set()
         self.saved, self.lead_texts = [], []
         self.opened = 0
-        self.pool = ThreadPoolExecutor(max_workers=2)  # 一邊瀏覽一邊讓 AI 判斷
+        self.pool = ThreadPoolExecutor(max_workers=4)  # 一邊瀏覽一邊讓 AI 判斷
         self.page = None
         self.diag, self.diag_on, self.diag_written = [], False, False
+        self.blue = []          # 有效視頻上讀到的「大家都在搜」詞
+        self.depth = {}         # 搜索詞的來源：0＝原計劃，1＝從有效詞擴充（不能再擴）
+        self.exp_fail = 0       # 擴充詞連續失敗次數
+        self.expand_off = False
 
     # ---- 收數據 ----
     def on_request(self, q):
         url = q.url
-        if "reply" in url:
-            return
         if any(w in url for w in WATCH) or (("/api/sns/web/" in url or "/aweme/v1/web/" in url) and "search" in url):
             self.responses.append(q)
         if self.diag_on and ("xiaohongshu.com" in url or "douyin.com" in url) and \
@@ -545,28 +569,60 @@ class Runner:
         return keep, old, few
 
     # ---- 讀評論 ----
+    # 點開「展開 N 條回覆」「展開更多回覆」（只點畫面上看得到的，一次最多 8 個）
+    EXPAND_JS = r"""() => {
+      let n = 0;
+      const re = /^(展开|展開|查看)(全部)?\s*\d*\s*(条|條)?\s*(更多)?\s*(回复|回覆)/;
+      for (const el of document.querySelectorAll('button, span, div, p, a')) {
+        if (n >= 8) break;
+        if (el.children.length > 3 || el.dataset.lhDone) continue;
+        const t = (el.innerText || '').trim();
+        if (!t || t.length > 24 || !re.test(t)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight) continue;
+        el.dataset.lhDone = '1'; el.click(); n++;
+      }
+      return n;
+    }"""
+
+    # 讀「大家都在搜」小藍詞等平台推薦的搜索詞（平台確認的真實搜索）
+    BLUE_JS = r"""() => {
+      const out = new Set();
+      for (const a of document.querySelectorAll('a[href]')) {
+        const h = a.getAttribute('href') || '';
+        if (!/\/search\/|search_result\?keyword|\/search\?/.test(h)) continue;
+        if (a.closest('header, nav')) continue;
+        const t = (a.innerText || '').replace(/^[#\s]+|[\s>›]+$/g, '').trim();
+        if (t.length >= 2 && t.length <= 20) out.add(t);
+        if (out.size >= 12) break;
+      }
+      return [...out];
+    }"""
+
     def read_comments(self, post):
+        """返回 (待判斷的評論, 統計)。按評論數自動滾，連回覆一起讀。"""
         cfg, page = self.cfg, self.page
+        st = {"old": 0, "far": 0, "noise": 0, "judged": 0, "seen": 0, "replies": 0,
+              "expected": post.get("comments"), "blue": []}
         self.responses.clear()  # 換頁前直接丟掉，不讀舊頁面的數據
         try:
             page.goto(post["url"])
         except Exception as e:
             if not self.stop():
                 self.log("      " + T("打開失敗，跳過（{err}）", err=str(e)[:60]))
-            return [], 0, 0
+            return [], st
         self.opened += 1
         _sleep(3, 5, self.stop)
-        fresh, old, far, seen = [], 0, 0, set()
-        for _ in range(5):
+        try:
+            st["blue"] = page.evaluate(self.BLUE_JS) or []
+        except Exception:
+            pass
+        fresh, seen, idle = [], set(), 0
+        exp = st["expected"]
+        for rnd in range(MAX_SCROLLS):
             if self.stop():
                 break
-            try:
-                x, y = self.comment_area()
-                page.mouse.move(x, y)
-                page.mouse.wheel(0, random.randint(900, 1600))
-            except Exception:
-                break
-            _sleep(1.5, 3, self.stop)
+            new = 0
             for r, d in self.drain():
                 url = r.url
                 if "/api/sns/web/v1/feed" in url and isinstance(d, dict):
@@ -579,14 +635,36 @@ class Runner:
                     if c["comment_id"] in seen:
                         continue
                     seen.add(c["comment_id"])
+                    new += 1
+                    if c.get("is_reply"):
+                        st["replies"] += 1
                     if c["comment_time"] < self.cutoff:
-                        old += 1
+                        st["old"] += 1
                     elif not region_ok(c.get("ip_location"), self.regions):
-                        far += 1
-                    elif not (db.is_rejected(self.platform, c["user_id"])
-                              or db.exists(self.platform, c["comment_id"])):
+                        st["far"] += 1
+                    elif not meaningful(c["content"]):
+                        st["noise"] += 1
+                    elif db.is_rejected(self.platform, c["user_id"]) or db.exists(self.platform, c["comment_id"]):
+                        pass
+                    elif db.is_judged(self.platform, c["comment_id"]):
+                        st["judged"] += 1
+                    else:
                         fresh.append(c)
-        return fresh, old, far
+            idle = 0 if new else idle + 1
+            far_from_done = exp and len(seen) < exp * 0.8
+            if (exp and len(seen) >= exp * 0.95) or (idle >= (6 if far_from_done else 3) and rnd >= 2):
+                break  # 讀完了，或連續幾次都沒有新評論（到底了）
+            try:
+                x, y = self.comment_area()
+                page.mouse.move(x, y)
+                # 一直沒新評論但明顯還沒讀完：滾遠一點，觸發加載
+                page.mouse.wheel(0, random.randint(900, 1500) * (3 if idle and far_from_done else 1))
+                page.evaluate(self.EXPAND_JS)
+            except Exception:
+                break
+            _sleep(1.2, 2.2, self.stop)
+        st["seen"] = len(seen)
+        return fresh, st
 
     COMMENT_BOX = {"xhs": [".note-scroller", "#noteContainer .interaction-container", ".comments-container"],
                    "douyin": ["[data-e2e='comment-list']", ".comment-mainContent"]}
@@ -627,25 +705,50 @@ class Runner:
                 break
             self.log(f"    ▸ {(post['title'] or post['id'])[:40]}"
                      + (T("（{n}條評論）", n=post["comments"]) if post.get("comments") is not None else ""))
-            fresh, old, far = self.read_comments(post)
+            fresh, st = self.read_comments(post)
+            self.blue += [w for w in st["blue"] if w not in self.blue]
+            exp = st["expected"]
+            self.log("      " + T("讀到 {seen} 條評論（含回覆 {rep} 條）", seen=st["seen"], rep=st["replies"])
+                     + (T("，約佔應有的 {pct}%", pct=min(100, round(st["seen"] * 100 / exp))) if exp else ""))
             if fresh:
-                jobs.append((post, len(fresh), old, far,
+                jobs.append((post, fresh, st,
                              self.pool.submit(self.sc.judge_comments, self.ai, fresh, post["title"])))
             else:
-                self.log("      " + T("沒有符合條件的新評論（{old} 條太舊、{far} 條不在地區內）", old=old, far=far))
+                self.log("      " + T("沒有需要判斷的新評論（太舊 {old}、地區外 {far}、無意義 {noise}、以前判斷過 {judged}）",
+                                      old=st["old"], far=st["far"], noise=st["noise"], judged=st["judged"]))
             _sleep(2, 4, self.stop)
         found = 0
-        for post, n_fresh, old, far, fut in jobs:
+        for post, fresh, st, fut in jobs:
             try:
-                hits = fut.result(timeout=180)
+                hits = fut.result(timeout=240)
             except Exception as e:
                 self.log("      " + T("AI 判斷失敗，跳過這個視頻：{err}", err=str(e)[:80]))
                 continue
+            db.mark_judged(self.platform, [c["comment_id"] for c in fresh])
             got = self.save_hits(post, kw, hits)
             found += got
-            self.log("      " + T("「{title}」：{n} 條新評論 → {got} 位客戶（另跳過 {old} 條太舊、{far} 條不在地區內）",
-                                  title=(post["title"] or "")[:16], n=n_fresh, got=got, old=old, far=far))
+            self.log("      " + T("「{title}」：AI 判斷 {n} 條 → {got} 位客戶（另跳過 太舊 {old}、地區外 {far}、無意義 {noise}、以前判斷過 {judged}）",
+                                  title=(post["title"] or "")[:16], n=len(fresh), got=got, old=st["old"],
+                                  far=st["far"], noise=st["noise"], judged=st["judged"]))
         return found
+
+    # ---- 主循環 ----
+    def expand(self, kw, sugs):
+        """只從「直接找到客戶的原計劃詞」擴充新詞；新詞都要通過相關度閘門，而且不能再擴。"""
+        if self.expand_off or self.depth.get(kw, 0) > 0:
+            return []
+        used = self.used | set(self.queue)
+        cands = self.sc.pick_suggestions(self.ai, sugs, used, self.log)
+        cands += [w for w in self.blue if w not in used and w not in cands][:8]
+        if self.productive % 2 == 1:
+            cands += self.sc.learn_keywords(self.ai, self.lead_texts, used | set(cands), self.log)
+        self.blue = []
+        cands = [w for w in dict.fromkeys(cands) if w not in used]   # 去重、去掉已搜過或已排隊的
+        kept = [w for w, _ in self.sc.gate_keywords(self.ai, cands, self.log, GATE_SCORE)]
+        kept = [w for w in dict.fromkeys(kept) if w not in used][:5]
+        for w in kept:
+            self.depth[w] = 1
+        return kept
 
     # ---- 主循環 ----
     def run(self):
@@ -654,61 +757,68 @@ class Runner:
         if bad:
             self.log(T("跳過以前驗證無效的詞 {n} 個。", n=len(bad)))
         self.log(T("AI 正在理解你的客戶描述，規劃搜索詞…"))
+        self.ai["anchor"] = self.sc.extract_anchor(self.ai, self.log)
         planned = self.sc.plan_keywords(self.ai, name, self.regions_raw, self.seeds, good, bad, self.log)
-        queue, used = [], set(bad)
-        for k in self.seeds + good[:5] + planned:
-            if k not in queue and k not in bad:
-                queue.append(k)
-        if not queue:
+        planned = [w for w, _ in self.sc.gate_keywords(self.ai, [w for w in planned if w not in self.seeds],
+                                                       self.log, GATE_SCORE)]
+        self.queue, self.used = [], set(bad)
+        for k in self.seeds + good[:5] + planned:   # 你自己填的詞和以前有效的詞直接用
+            if k not in self.queue and k not in bad:
+                self.queue.append(k)
+                self.depth.setdefault(k, 0)
+        if not self.queue:
             self.log(T("沒有可用的搜索詞。請檢查 API Key，或在「關鍵詞」欄自己填幾個。"))
             return []
-        self.log(T("搜索詞計劃（{n} 個）：", n=len(queue)) + "、".join(queue))
+        self.log(T("搜索詞計劃（{n} 個）：", n=len(self.queue)) + "、".join(self.queue))
+        self.productive = 0
 
         with browser_session(self.platform, self.log) as (ctx, page):
             self.page = page
             _PUMP[0] = page.wait_for_timeout
             # 只收「已經完整下載完」的請求，半途取消的不會收，讀取時就不會卡住
             page.on("requestfinished", self.on_request)
-            tried, productive = 0, 0
-            while queue and tried < MAX_KEYWORDS and not self.done():
-                kw = queue.pop(0)
-                used.add(kw)
+            tried = 0
+            while self.queue and tried < MAX_KEYWORDS and not self.done():
+                kw = self.queue.pop(0)
+                self.used.add(kw)
                 tried += 1
-                self.log(T("【{i}】搜索「{kw}」", i=tried, kw=kw))
+                self.blue = []
+                self.log(T("【{i}】搜索「{kw}」", i=tried, kw=kw)
+                         + (T("（擴充詞）") if self.depth.get(kw, 0) > 0 else ""))
                 posts, sugs = self.search(kw)
                 posts, old, few = self.prefilter(posts)
+                found = 0
                 if not posts:
                     self.log("    ✗ " + T("沒有合適的內容（{old} 個太舊、{few} 個評論太少），換下一個詞", old=old, few=few))
-                    db.record_keyword(self.platform, kw, 0, self.ai["profile"])
-                    continue
-                picked = self.sc.judge_posts(self.ai, posts, self.regions_raw, self.log)
-                self.log("    " + T("搜到 {n} 個，排除太舊 {old}、評論太少 {few}，AI 認為 {k} 個值得看",
-                                      n=len(posts) + old + few, old=old, few=few, k=len(picked)))
-                if not picked:
-                    self.log("    ✗ " + T("都跟你的客戶無關，換下一個詞"))
-                    db.record_keyword(self.platform, kw, 0, self.ai["profile"])
-                    continue
-                found = self.work_posts(kw, picked[:PROBE_POSTS])
-                if found and not self.done():
-                    self.log("    " + T("這個詞有效，繼續深挖…"))
-                    found += self.work_posts(kw, picked[PROBE_POSTS:KW_MAX_POSTS])
+                else:
+                    picked = self.sc.judge_posts(self.ai, posts, self.regions_raw, self.log)
+                    self.log("    " + T("搜到 {n} 個，排除太舊 {old}、評論太少 {few}，AI 認為 {k} 個值得看",
+                                          n=len(posts) + old + few, old=old, few=few, k=len(picked)))
+                    if not picked:
+                        self.log("    ✗ " + T("都跟你的客戶無關，換下一個詞"))
+                    else:
+                        found = self.work_posts(kw, picked[:PROBE_POSTS])
+                        if found and not self.done():
+                            self.log("    " + T("這個詞有效，繼續深挖…"))
+                            found += self.work_posts(kw, picked[PROBE_POSTS:KW_MAX_POSTS])
                 db.record_keyword(self.platform, kw, found, self.ai["profile"])
                 if found:
-                    productive += 1
+                    self.productive += 1
+                    if self.depth.get(kw, 0) > 0:
+                        self.exp_fail = 0
                     self.log("    ✓ " + T("「{kw}」找到 {n} 位。累計 {total}/{target}", kw=kw, n=found, total=len(self.saved), target=self.target))
-                    extra = self.sc.pick_suggestions(self.ai, sugs, used | set(queue), self.log)
-                    if productive % 2 == 1:
-                        extra += self.sc.learn_keywords(self.ai, self.lead_texts, used | set(queue) | set(extra), self.log)
+                    extra = self.expand(kw, sugs) if not self.done() else []
                     if extra:
                         self.log("    " + T("新增搜索詞（優先）：") + "、".join(extra))
-                        queue = extra + queue
+                        self.queue = extra + self.queue
                 else:
                     self.log("    ✗ " + T("「{kw}」沒找到人，換下一個詞", kw=kw))
-                    extra = self.sc.pick_suggestions(self.ai, sugs, used | set(queue), self.log)[:2]
-                    if extra:
-                        queue += extra
-                if not queue and not self.done() and self.lead_texts:
-                    queue = self.sc.learn_keywords(self.ai, self.lead_texts, used, self.log)
+                    if self.depth.get(kw, 0) > 0:
+                        self.exp_fail += 1
+                        if self.exp_fail >= 2 and not self.expand_off:
+                            self.expand_off = True
+                            self.queue = [w for w in self.queue if self.depth.get(w, 0) == 0]
+                            self.log("    " + T("擴充詞連續 2 個沒效果，停止擴充，回到原計劃的搜索詞"))
             closed = page.is_closed()
             _PUMP[0] = None
         self.pool.shutdown(wait=False)

@@ -119,6 +119,23 @@ TR = {
     "後台數據讀到 0：已把診斷記錄寫進資料夾裡的「運行日誌.txt」，可以發給 Claude 調整":
         ("Loaded data: 0. A diagnostic note was written to 運行日誌.txt in the program folder — you can send it to Claude",
          "読み込みデータが 0 件：診断記録をフォルダ内の「運行日誌.txt」に書き込みました。Claude に送って調整できます"),
+    "讀到 {seen} 條評論（含回覆 {rep} 條）": ("Read {seen} comments (incl. {rep} replies)", "コメント {seen} 件を取得（返信 {rep} 件を含む）"),
+    "，約佔應有的 {pct}%": (", about {pct}% of the total", "、全体の約 {pct}%"),
+    "沒有需要判斷的新評論（太舊 {old}、地區外 {far}、無意義 {noise}、以前判斷過 {judged}）":
+        ("No new comments to check (too old {old}, outside region {far}, no content {noise}, already checked {judged})",
+         "判定する新しいコメントなし（古い {old}・地域外 {far}・内容なし {noise}・判定済み {judged}）"),
+    "「{title}」：AI 判斷 {n} 條 → {got} 位客戶（另跳過 太舊 {old}、地區外 {far}、無意義 {noise}、以前判斷過 {judged}）":
+        ("“{title}”: AI checked {n} → {got} customers (skipped: too old {old}, outside region {far}, no content {noise}, already checked {judged})",
+         "「{title}」：AI 判定 {n} 件 → 顧客 {got} 人（除外：古い {old}・地域外 {far}・内容なし {noise}・判定済み {judged}）"),
+    "核心詞：": ("Core terms: ", "コアワード："),
+    "排除：": ("Excluded: ", "除外："),
+    "AI 提取核心詞失敗：{err}": ("AI failed to extract core terms: {err}", "AI によるコアワード抽出に失敗：{err}"),
+    "相關度不夠、不搜：": ("Not relevant enough, skipped: ", "関連性が低いため検索しない："),
+    "AI 核對搜索詞失敗，這批詞不使用：{err}": ("AI could not check these search terms, so they are not used: {err}",
+                                     "AI による検索ワード確認に失敗したため、これらは使いません：{err}"),
+    "（擴充詞）": (" (expanded term)", "（拡張ワード）"),
+    "擴充詞連續 2 個沒效果，停止擴充，回到原計劃的搜索詞": ("Two expanded terms in a row found nobody — expansion stopped, back to the planned terms",
+                                          "拡張ワードが 2 回続けて成果なし。拡張を止め、計画したワードに戻ります"),
     "這個詞有效，繼續深挖…": ("This term works — digging deeper…", "このワードは有効です。さらに掘り下げます…"),
     "「{kw}」找到 {n} 位。累計 {total}/{target}": ("“{kw}” found {n}. Total {total}/{target}", "「{kw}」で {n} 人。合計 {total}/{target}"),
     "新增搜索詞（優先）：": ("New search terms (tried first): ", "新しい検索ワード（優先）："),
