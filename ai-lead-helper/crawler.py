@@ -11,7 +11,7 @@ from i18n import T
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MAX_KEYWORDS = 25      # 一次運行最多試多少個搜索詞
-MAX_SCROLLS = 40       # 每個視頻最多滾多少次（評論讀完或連續 3 次沒新評論就提早停）
+MAX_SCROLLS = 80       # 每個視頻最多滾多少次（評論讀完或連續幾次沒新評論就提早停）
 GATE_SCORE = 75        # 新搜索詞跟客戶說明書的相關度，低於這個分數不搜
 MAX_POSTS_TOTAL = 80   # 一次運行最多打開多少個視頻/筆記
 PROBE_POSTS = 4        # 每個詞先看幾個，一個客戶都沒有就換詞
@@ -356,6 +356,8 @@ class Runner:
         self.depth = {}         # 搜索詞的來源：0＝原計劃，1＝從有效詞擴充（不能再擴）
         self.exp_fail = 0       # 擴充詞連續失敗次數
         self.expand_off = False
+        self.login_warned = False
+        self.cov_diag = False
 
     # ---- 收數據 ----
     def on_request(self, q):
@@ -574,7 +576,7 @@ class Runner:
       let n = 0;
       const re = /^(展开|展開|查看)(全部)?\s*\d*\s*(条|條)?\s*(更多)?\s*(回复|回覆)/;
       for (const el of document.querySelectorAll('button, span, div, p, a')) {
-        if (n >= 8) break;
+        if (n >= 12) break;
         if (el.children.length > 3 || el.dataset.lhDone) continue;
         const t = (el.innerText || '').trim();
         if (!t || t.length > 24 || !re.test(t)) continue;
@@ -599,6 +601,85 @@ class Runner:
       return [...out];
     }"""
 
+    # 找到真正裝著評論的那一欄（用已讀到的評論文字在頁面上反查位置，不依賴網頁的內部名稱），
+    # 直接滾動那一欄，並把最後一條評論捲到可見處，觸發「加載更多」
+    SCROLL_JS = r"""({texts, dy}) => {
+      const scrollable = el => {
+        if (!el || el === document.body || el === document.documentElement) return false;
+        const s = getComputedStyle(el);
+        return /(auto|scroll|overlay)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 20;
+      };
+      const desc = el => el ? (el.tagName + (el.id ? '#' + el.id : '') +
+        (el.getAttribute('data-e2e') ? '[e2e=' + el.getAttribute('data-e2e') + ']' : '') +
+        '.' + String(el.className || '').slice(0, 40)) : 'window';
+      let anchor = null;
+      if (texts.length) {
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = w.nextNode())) {
+          const v = n.nodeValue;
+          if (v && v.length > 1 && texts.some(t => v.includes(t))) anchor = n.parentElement;
+        }
+      }
+      if (!anchor) {
+        const sel = document.querySelectorAll('[data-e2e="comment-item"], [data-e2e="comment-list"], .comment-item, .parent-comment, .comments-container, .note-scroller');
+        if (sel.length) anchor = sel[sel.length - 1];
+      }
+      let target = null, e = anchor;
+      while (e) { if (scrollable(e)) { target = e; break; } e = e.parentElement; }
+      if (!target && !anchor) {   // 還沒讀到任何評論時，才退而求其次找最大的滾動欄
+        let best = 0;
+        for (const el of document.querySelectorAll('div, section, ul, main, aside')) {
+          if (!scrollable(el)) continue;
+          const r = el.getBoundingClientRect(), a = r.width * r.height;
+          if (a > best) { best = a; target = el; }
+        }
+      }
+      if (target) target.scrollTop += dy; else window.scrollBy(0, dy);   // 評論不在獨立欄裡：滾整頁
+      let rect = null;
+      if (target) {
+        const r = target.getBoundingClientRect();
+        rect = {x: r.left + r.width / 2, y: r.top + Math.min(r.height, innerHeight - r.top) / 2};
+      }
+      const txt = document.body.innerText || '';
+      return {rect, target: desc(target), anchor: desc(anchor),
+              login: /登录后查看更多评论|登录后查看全部|登录查看更多|登录即可查看/.test(txt)};
+    }"""
+
+    # 評論欄沒打開時，點「評論」把它打開
+    OPEN_JS = r"""() => {
+      const c = document.querySelector('[data-e2e="feed-comment-icon"], [data-e2e="video-comment-icon"]');
+      if (c) { c.click(); return true; }
+      for (const el of document.querySelectorAll('span, div, button')) {
+        const t = (el.innerText || '').trim();
+        if (/^(评论|評論)(\s*\d+)?$/.test(t) && el.children.length <= 2) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 4 && r.height > 4) { el.click(); return true; }
+        }
+      }
+      return false;
+    }"""
+
+    def scroll_comments(self, texts, dy):
+        """滾動評論欄。返回頁面上的位置資訊（給診斷用）。"""
+        page = self.page
+        try:
+            info = page.evaluate(self.SCROLL_JS, {"texts": texts, "dy": dy}) or {}
+        except Exception:
+            info = {}
+        rect = info.get("rect")
+        try:
+            vp = page.viewport_size or page.evaluate("({width: innerWidth, height: innerHeight})")
+            if rect and 0 < rect["x"] < vp["width"] and 0 < rect["y"] < vp["height"]:
+                x, y = rect["x"] + random.uniform(-40, 40), rect["y"] + random.uniform(-60, 60)
+            else:
+                x, y = self.comment_area()
+            page.mouse.move(x, y)
+            page.mouse.wheel(0, dy)
+        except Exception:
+            pass
+        return info
+
     def read_comments(self, post):
         """返回 (待判斷的評論, 統計)。按評論數自動滾，連回覆一起讀。"""
         cfg, page = self.cfg, self.page
@@ -617,7 +698,7 @@ class Runner:
             st["blue"] = page.evaluate(self.BLUE_JS) or []
         except Exception:
             pass
-        fresh, seen, idle = [], set(), 0
+        fresh, seen, idle, recent, last_info = [], set(), 0, [], {}
         exp = st["expected"]
         for rnd in range(MAX_SCROLLS):
             if self.stop():
@@ -636,6 +717,9 @@ class Runner:
                         continue
                     seen.add(c["comment_id"])
                     new += 1
+                    t = re.sub(r"\[[^\]]{1,8}\]", "", c["content"] or "").strip()
+                    if len(t) >= 4 and not c.get("is_reply"):
+                        recent.append(t[:12])   # 用來在頁面上找到評論欄
                     if c.get("is_reply"):
                         st["replies"] += 1
                     if c["comment_time"] < self.cutoff:
@@ -651,19 +735,33 @@ class Runner:
                     else:
                         fresh.append(c)
             idle = 0 if new else idle + 1
+            if rnd == 1 and not seen:
+                # 兩輪都沒讀到任何評論：評論欄可能沒打開，點一下「評論」
+                try:
+                    if page.evaluate(self.OPEN_JS):
+                        _sleep(1.5, 2.5, self.stop)
+                except Exception:
+                    pass
             far_from_done = exp and len(seen) < exp * 0.8
-            if (exp and len(seen) >= exp * 0.95) or (idle >= (6 if far_from_done else 3) and rnd >= 2):
+            if (exp and len(seen) >= exp * 0.95) or (idle >= (6 if far_from_done else 3) and rnd >= 3):
                 break  # 讀完了，或連續幾次都沒有新評論（到底了）
+            # 一直沒新評論但明顯還沒讀完：滾遠一點，觸發加載
+            dy = random.randint(900, 1500) * (3 if idle and far_from_done else 1)
+            info = self.scroll_comments(recent[-6:], dy)
+            last_info = info or last_info
+            if info.get("login") and not self.login_warned:
+                self.login_warned = True
+                self.log("      ⚠ " + T("平台提示登入後才能看更多評論：請按「登入平台」重新登入一次"))
             try:
-                x, y = self.comment_area()
-                page.mouse.move(x, y)
-                # 一直沒新評論但明顯還沒讀完：滾遠一點，觸發加載
-                page.mouse.wheel(0, random.randint(900, 1500) * (3 if idle and far_from_done else 1))
                 page.evaluate(self.EXPAND_JS)
             except Exception:
-                break
+                pass
             _sleep(1.2, 2.2, self.stop)
         st["seen"] = len(seen)
+        if exp and exp >= 30 and len(seen) < exp * 0.3 and not self.cov_diag and DIAG[0]:
+            self.cov_diag = True   # 讀得太少：把評論欄的位置資訊寫進運行日誌，方便調整
+            DIAG[0](f"[診斷] {self.platform} 評論讀取偏少：{len(seen)}/{exp} 條，{rnd + 1} 輪；"
+                    f"滾動對象={last_info.get('target')} 參考位置={last_info.get('anchor')} 網址={post['url']}")
         return fresh, st
 
     COMMENT_BOX = {"xhs": [".note-scroller", "#noteContainer .interaction-container", ".comments-container"],

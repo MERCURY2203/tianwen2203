@@ -5,7 +5,7 @@ from flask import Flask, request, jsonify, Response, send_file
 import db, crawler, i18n
 from i18n import T
 
-VERSION = "4.2"
+VERSION = "4.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
