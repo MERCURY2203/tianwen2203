@@ -106,7 +106,7 @@ table th{font-size:13px;color:var(--dim);padding:8px 6px;text-align:left}table t
 <section id="find">
   <div class="card">
     <div class="row">
-      <div><label>平台</label><select id="platform"><option value="douyin">抖音</option><option value="xhs">小紅書</option></select></div>
+      <div><label>平台</label><select id="platform" onchange="platChanged()"><option value="douyin">抖音</option><option value="xhs">小紅書</option><option value="channels">視頻號</option></select></div>
       <div><label>評論有效時間（最近幾天）</label><input id="days" type="number" value="3" min="0.5" step="0.5"></div>
       <div><label>這次總共找幾人</label><input id="target" type="number" value="50" min="1" max="300"></div>
     </div>
@@ -115,8 +115,9 @@ table th{font-size:13px;color:var(--dim);padding:8px 6px;text-align:left}table t
     <label>只看地區（選填，多個用逗號分隔）</label><input id="regions" placeholder="例如：廣東，廣西　不填＝不限地區">
     <div class="hint">評論按 IP 屬地篩選（只能到省份）；AI 也會在搜索詞裡帶上地名，並排除定位在外地的視頻。</div>
     <label style="font-weight:normal"><input id="xhs_local" type="checkbox" style="width:auto"> 小紅書只看「同城」內容（平台按你登入帳號所在的城市判斷）</label>
-    <div class="hint">第一次使用某個平台，請先點「登入平台」。程序運行時會打開一個瀏覽器視窗，請不要操作它；出現驗證碼時再手動完成。</div>
-    <button id="b-login" class="btn gray" onclick="loginP(this)">登入平台</button>
+    <div class="hint" id="h-web">第一次使用某個平台，請先點「登入平台」。程序運行時會打開一個瀏覽器視窗，請不要操作它；出現驗證碼時再手動完成。</div>
+    <div class="hint" id="h-ch" hidden>視頻號沒有網頁版：請先打開電腦版微信 → 發現 → 視頻號，讓視窗保持打開。第一次使用請按「視頻號自檢」，按運行記錄的提示做兩步。運行時程序會操作你的滑鼠，請不要動電腦；要緊急停止，把滑鼠移到螢幕左上角。為保護微信號，每天最多看 60 個視頻，每看 8 個會休息一下。</div>
+    <button id="b-login" class="btn gray" onclick="loginP(this)"><span id="l-web">登入平台</span><span id="l-ch" hidden>視頻號自檢</span></button>
     <button id="b-start" class="btn" onclick="start(this)">開始找客戶</button>
     <button id="b-stop" class="btn red" onclick="stopJob(this)">停止</button>
   </div>
@@ -184,7 +185,9 @@ function toast(t){const el=$("toast");el.textContent=t;el.hidden=false;clearTime
 let running=false;
 function refreshButtons(){ $("b-login").disabled=running; $("b-start").disabled=running; }
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const PN={douyin:"抖音",xhs:"小紅書"};
+const PN={douyin:"抖音",xhs:"小紅書",channels:"視頻號"};
+function platChanged(){const ch=$("platform").value==="channels";
+  $("h-web").hidden=ch;$("h-ch").hidden=!ch;$("l-web").hidden=ch;$("l-ch").hidden=!ch;}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(!$("settings").hidden&&b.dataset.tab!=="settings"&&settingsDirty())toast("提醒：設定有修改還沒保存");
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
@@ -217,7 +220,7 @@ async function saveSettings(btn){const r=await post("/api/settings",{desc:$("des
   if(r.ok){$("saved").textContent="已保存 ✓";setTimeout(()=>$("saved").textContent="",2000);snapSettings();loadFb();}
   return r.ok;}
 async function loginP(btn){const r=await post("/api/login",{platform:$("platform").value},btn);
-  if(r.ok){running=true;refreshButtons();toast("瀏覽器正在打開，請看下方運行記錄");}}
+  if(r.ok){running=true;refreshButtons();toast($("platform").value==="channels"?"請看下方運行記錄，按提示操作":"瀏覽器正在打開，請看下方運行記錄");}}
 async function start(btn){
   if(settingsDirty()){if(!confirm("「設定」裡有修改還沒保存，程序會用舊的說明書。\n按「確定」先自動保存再開始，按「取消」返回。"))return;
     const ok=await saveSettings(null);if(!ok)return;}
@@ -278,7 +281,7 @@ function leadRow(status,l,showTag){const st=lvState(status),open=st.open.has(l.i
     <div class="sc">${l.score??"-"}</div></div>
   <div class="txt">${esc(l.content)}</div>
   <div class="ops">${l.user_url?`<a class="btn sm" href="${esc(l.user_url)}" target="_blank">對方主頁</a>`:""}
-    <a class="btn sm gray" href="${esc(l.post_url)}" target="_blank">原視頻</a>
+    ${l.post_url?`<a class="btn sm gray" href="${esc(l.post_url)}" target="_blank">原視頻</a>`:""}
     <button class="btn sm gray" onclick="lvToggle('${status}',${l.id})">${open?"收起":"AI 判斷 / 開場白"}</button>
     ${status==="new"?`<button class="btn sm green" onclick="act(${l.id},'contacted','new')">已聯繫</button>`:""}
     <button class="btn sm red" onclick="if(confirm('標記為拒絕後，這個人的資料會被刪除，以後也不會再出現。確定？'))act(${l.id},'rejected','${status}')">對方拒絕了</button>
@@ -329,5 +332,5 @@ document.addEventListener("click",e=>{
   b.classList.remove("fx-press","fx-glitch");void b.offsetWidth;b.classList.add(cls);
   setTimeout(()=>b.classList.remove(cls),danger?400:220);
 },true);
-loadSettings();poll();
+loadSettings();poll();platChanged();
 </script></body></html>

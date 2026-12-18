@@ -253,6 +253,7 @@ PLATFORMS = {
             "search_url": xhs_search_url, "parse_search": xhs_parse_search,
             "parse_comments": xhs_parse_comments, "parse_sug": xhs_parse_sug,
             "search_api": "/api/sns/web/v1/search/notes"},
+    "channels": {"name": "視頻號"},   # 在電腦版微信裡操作，見 channels.py
 }
 
 
@@ -393,8 +394,26 @@ class Runner:
             DIAG[0]("\n".join(lines))
 
     # ---- 小工具 ----
+    CLOSED_MSG = "瀏覽器視窗被關閉，已停止。"
+
+    @contextmanager
+    def session(self):
+        """打開瀏覽器；視頻號會換成「找到已打開的微信視窗」。"""
+        with browser_session(self.platform, self.log) as (ctx, page):
+            self.page = page
+            _PUMP[0] = page.wait_for_timeout
+            # 只收「已經完整下載完」的請求，半途取消的不會收，讀取時就不會卡住
+            page.on("requestfinished", self.on_request)
+            try:
+                yield
+            finally:
+                _PUMP[0] = None
+
+    def closed(self):
+        return self.page is not None and self.page.is_closed()
+
     def stop(self):
-        return self._stop() or (self.page is not None and self.page.is_closed())
+        return self._stop() or self.closed()
 
     def done(self):
         return len(self.saved) >= self.target or self.stop() or self.opened >= MAX_POSTS_TOTAL
@@ -870,11 +889,7 @@ class Runner:
         self.log(T("搜索詞計劃（{n} 個）：", n=len(self.queue)) + "、".join(self.queue))
         self.productive = 0
 
-        with browser_session(self.platform, self.log) as (ctx, page):
-            self.page = page
-            _PUMP[0] = page.wait_for_timeout
-            # 只收「已經完整下載完」的請求，半途取消的不會收，讀取時就不會卡住
-            page.on("requestfinished", self.on_request)
+        with self.session():
             tried = 0
             while self.queue and tried < MAX_KEYWORDS and not self.done():
                 kw = self.queue.pop(0)
@@ -899,7 +914,8 @@ class Runner:
                         if found and not self.done():
                             self.log("    " + T("這個詞有效，繼續深挖…"))
                             found += self.work_posts(kw, picked[PROBE_POSTS:KW_MAX_POSTS])
-                db.record_keyword(self.platform, kw, found, self.ai["profile"])
+                if found or not self.stop():   # 中途停下的詞不算「無效」
+                    db.record_keyword(self.platform, kw, found, self.ai["profile"])
                 if found:
                     self.productive += 1
                     if self.depth.get(kw, 0) > 0:
@@ -917,12 +933,11 @@ class Runner:
                             self.expand_off = True
                             self.queue = [w for w in self.queue if self.depth.get(w, 0) == 0]
                             self.log("    " + T("擴充詞連續 2 個沒效果，停止擴充，回到原計劃的搜索詞"))
-            closed = page.is_closed()
-            _PUMP[0] = None
+            closed = self.closed()
         self.pool.shutdown(wait=False)
 
         if closed:
-            self.log(T("瀏覽器視窗被關閉，已停止。"))
+            self.log(T(self.CLOSED_MSG))
         elif self._stop():
             self.log(T("已手動停止。"))
         elif len(self.saved) < self.target:
