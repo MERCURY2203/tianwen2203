@@ -31,34 +31,100 @@ def _clean_words(words, used, limit):
 
 # ---------------- 搜索詞 ----------------
 
-def plan_keywords(ai, platform_name, regions, seeds, good, bad, log):
-    """理解客戶描述，按層次規劃搜索詞。good/bad 是以前跑過的有效/無效詞。"""
-    region_txt = "、".join(regions) if regions else "不限"
-    prompt = f"""你是做社交平台獲客的專家。我要在「{platform_name}」上，通過搜索找到相關視頻/筆記，再從評論區找潛在客戶。
-
-我對目標客戶的描述（請理解意思，不要照抄原句）：
+def extract_anchor(ai, log):
+    """從客戶說明書提取「錨點」：核心詞和排除主題。之後所有新搜索詞都要對照它，避免越搜越偏。"""
+    prompt = f"""以下是我的客戶說明書：
 {ai['desc']}
 
-目標地區：{region_txt}
+請提取：
+- core：說明這門生意的核心詞 4–8 個（產品/服務本身、它解決的問題、目標人群），簡體中文、每個 2–6 字
+- exclude：容易被誤搜到、但其實無關的相鄰主題 3–6 個（例如同一個詞的另一種意思、只是看熱鬧的娛樂內容、同行教程）
+- summary：一句話說清楚「誰、在什麼處境下、需要什麼」，用{ai_lang_name()}寫
+只輸出 JSON：{{"core":[...],"exclude":[...],"summary":"..."}}"""
+    try:
+        d = _ask(ai, prompt)
+        anchor = {"core": _clean_words(d.get("core"), set(), 8),
+                  "exclude": _clean_words(d.get("exclude"), set(), 6),
+                  "summary": str(d.get("summary", ""))[:120]}
+        if anchor["summary"]:
+            log(T("AI 對客戶的理解：") + anchor["summary"])
+        if anchor["core"]:
+            log(T("核心詞：") + "、".join(anchor["core"]) + ("　" + T("排除：") + "、".join(anchor["exclude"]) if anchor["exclude"] else ""))
+        return anchor
+    except Exception as e:
+        log(T("AI 提取核心詞失敗：{err}", err=e))
+        return {"core": [], "exclude": [], "summary": ""}
+
+
+def _anchor_txt(ai):
+    a = ai.get("anchor") or {}
+    t = ""
+    if a.get("core"):
+        t += "核心詞（搜索詞必須圍繞這些）：" + "、".join(a["core"]) + "\n"
+    if a.get("exclude"):
+        t += "排除主題（碰到這些意思的詞一律不要）：" + "、".join(a["exclude"]) + "\n"
+    return t
+
+
+def gate_keywords(ai, words, log, min_score=75):
+    """相關度閘門：每個候選詞都跟「客戶說明書」核對（不是跟上一個詞比），分數夠高才准搜。
+    返回 [(詞, 分數)]，按分數從高到低。"""
+    words = [w for w in dict.fromkeys(words) if w]
+    if not words:
+        return []
+    prompt = (f"客戶說明書：\n{ai['desc']}\n\n{_anchor_txt(ai)}\n"
+              "以下是候選的抖音/小紅書搜索詞。請想像用這個詞搜索後，排在前面的視頻和它的評論區："
+              "評論區裡會有多少「說明書描述的那種客戶」？按 0–100 打分：\n"
+              "- 90+：搜出來的內容幾乎都是這門生意的主題，評論區很可能有人問價格、求推薦\n"
+              "- 70–89：大部分相關\n"
+              "- 40–69：只是沾邊，或詞太大太泛（例如只有一個大類詞），搜出來雜亂\n"
+              "- 0–39：跑題、屬於排除主題、或是同一個字的另一種意思\n\n"
+              + "\n".join(f"{i}. {w}" for i, w in enumerate(words)) +
+              '\n\n只輸出 JSON：{"scores":[{"i":編號,"score":分數}]}')
+    try:
+        d = _ask(ai, prompt)
+        sc = {int(x.get("i", -1)): int(x.get("score", 0)) for x in d.get("scores", [])}
+        kept = sorted(((w, sc.get(i, 0)) for i, w in enumerate(words) if sc.get(i, 0) >= min_score),
+                      key=lambda x: -x[1])
+        dropped = [w for i, w in enumerate(words) if sc.get(i, 0) < min_score]
+        if dropped:
+            log("    " + T("相關度不夠、不搜：") + "、".join(dropped[:12]))
+        return kept
+    except Exception as e:
+        log(T("AI 核對搜索詞失敗，這批詞不使用：{err}", err=e))
+        return []
+
+
+def plan_keywords(ai, platform_name, regions, seeds, good, bad, log):
+    """理解客戶描述，按抖音/小紅書用戶真實的搜索場景規劃搜索詞。good/bad 是以前跑過的有效/無效詞。"""
+    region_txt = "、".join(regions) if regions else "不限"
+    prompt = f"""你是做社交平台評論區獲客的專家。我要在「{platform_name}」上搜索視頻/筆記，再從評論區找潛在客戶。
+
+客戶說明書（理解意思，不要照抄原句）：
+{ai['desc']}
+
+{_anchor_txt(ai)}目標地區：{region_txt}
 我自己想到的詞：{('、'.join(seeds)) or '無'}
 以前驗證過有效的詞：{('、'.join(good)) or '無'}
 以前驗證過無效的詞（不要再用，也不要用意思幾乎一樣的）：{('、'.join(bad)) or '無'}
 
-請先想清楚：這些客戶是什麼人、在什麼處境下、遇到什麼問題時會去刷相關內容並在評論區留言。
-然後規劃搜索詞，像真實用戶在平台搜索框裡會打的那樣，短（2–10 個字）、口語化。按這幾類各想幾個：
-1. 痛點詞：他們遇到的問題、困擾
-2. 求助/決策詞：求推薦、哪家好、多少錢、避坑、測評、對比
-3. 場景詞、人群詞
-4. 品類詞、競品或同行常用的說法
-如果目標地區不是「不限」，其中一部分詞要自然地帶上地名（省或主要城市）。
-把最可能找到客戶的排在前面。
+平台用戶搜索有幾種典型場景，請按場景規劃，每類 3–5 個：
+1. 問題詞（搜問題）：客戶遇到困擾時會搜的問題，例如「XX 怎麼辦」「XX 有用嗎」
+2. 決策詞（搜商品／服務）：準備花錢時會搜的，例如「XX 多少錢」「XX 哪家好」「XX 推薦」「XX 避坑」「XX 測評」
+3. 場景／人群詞：帶上具體人群或使用場景，例如「上班族 XX」「新手 XX」
+4. 地域詞：目標地區不是「不限」時，用「城市或區域＋核心詞＋服務」的組合
+5. 品牌／競品詞：同行、替代方案的常用叫法
 
-搜索詞本身一定用簡體中文（平台用戶用中文搜索）；"thinking" 用{ai_lang_name()}寫。
-只輸出 JSON：{{"thinking":"一兩句話說明你對客戶的理解","keywords":[{{"kw":"搜索詞","type":"痛點/求助/場景/品類"}}]}}，共 15–20 個。"""
+要求：
+- 每個詞都必須明顯圍繞核心詞，看到詞就知道是這門生意的主題；不要只寫一個寬泛的大類詞
+- 以 3–8 個字的中長尾詞為主，口語化，像真實用戶在搜索框裡打的
+- 碰到排除主題的意思一律不要
+- 最可能找到客戶的排在前面
+
+搜索詞一定用簡體中文；"thinking" 用{ai_lang_name()}寫。
+只輸出 JSON：{{"thinking":"一兩句話說明你對客戶的理解","keywords":[{{"kw":"搜索詞","type":"問題/決策/場景/地域/品牌"}}]}}，共 15–20 個。"""
     try:
-        d = _ask(ai, prompt, temperature=0.5)
-        if d.get("thinking"):
-            log(T("AI 對客戶的理解：") + str(d["thinking"])[:150])
+        d = _ask(ai, prompt, temperature=0.4)
         kws = [x.get("kw") if isinstance(x, dict) else x for x in d.get("keywords", [])]
         return _clean_words(kws, set(bad), 20)
     except Exception as e:
@@ -71,7 +137,7 @@ def pick_suggestions(ai, suggestions, used, log):
     cands = _clean_words(suggestions, used, 40)
     if not cands:
         return []
-    prompt = (f"目標客戶：{ai['desc']}\n\n以下是平台搜索框給出的聯想詞（真實用戶常搜的說法）：\n"
+    prompt = (f"目標客戶：{ai['desc']}\n{_anchor_txt(ai)}\n以下是平台搜索框給出的聯想詞（真實用戶常搜的說法）：\n"
               + "\n".join(cands) +
               "\n\n挑出搜索後「評論區很可能有這類客戶」的詞，最多 5 個，無關的不要。"
               '只輸出 JSON：{"keep":["詞",...]}')
@@ -86,10 +152,11 @@ def learn_keywords(ai, lead_texts, used, log):
     """看已找到的客戶原話，想出新的搜索詞。"""
     if not lead_texts:
         return []
-    prompt = (f"目標客戶：{ai['desc']}\n\n以下是已經找到的真實潛在客戶的評論原話：\n"
+    prompt = (f"目標客戶：{ai['desc']}\n{_anchor_txt(ai)}\n以下是已經找到的真實潛在客戶的評論原話：\n"
               + "\n".join(f"- {t[:80]}" for t in lead_texts[:15]) +
               "\n\n已經搜過的詞：" + "、".join(list(used)[:60]) +
               "\n\n參考這些人的用詞和處境，想出 5 個新的、沒搜過的搜索詞，能找到更多同類的人。"
+              "新詞必須圍繞核心詞，不能借題發揮到別的主題。"
               '只輸出 JSON：{"keywords":["詞",...]}')
     try:
         return _clean_words(_ask(ai, prompt, temperature=0.5).get("keywords", []), used, 5)
@@ -166,8 +233,8 @@ def _opener_lang(ai):
 def judge_comments(ai, comments, post_title):
     """返回 [(評論, 分數, 理由, 開場白)]，只包含符合條件的。出錯時拋出異常。"""
     out = []
-    for s in range(0, len(comments), 15):
-        batch = comments[s:s + 15]
+    for s in range(0, len(comments), 30):
+        batch = comments[s:s + 30]
         lines = "\n".join(f"{i}. {c['content']}" for i, c in enumerate(batch))
         prompt = (f"我的目標客戶（說明書）：\n{ai['desc']}\n\n這些評論來自一個視頻/筆記，主題是：{post_title or '（無標題）'}\n\n"
                   f"{RULES}\n\n{_examples(ai)}\n評論：\n{lines}\n\n"
