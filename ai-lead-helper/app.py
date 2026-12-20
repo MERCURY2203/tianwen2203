@@ -5,7 +5,7 @@ from flask import Flask, request, jsonify, Response, send_file
 import db, crawler, i18n
 from i18n import T
 
-VERSION = "4.3"
+VERSION = "4.4"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOGFILE = os.path.join(BASE, "運行日誌.txt")
@@ -141,7 +141,11 @@ def login():
     platform = body().get("platform")
     if platform not in crawler.PLATFORMS:
         return fail(T("請選擇平台"))
-    ok = run_job(T("登入"), lambda: crawler.login(platform, log, lambda: job["stop"]))
+    if platform == "channels":
+        import channels
+        ok = run_job(T("視頻號自檢"), lambda: channels.selfcheck(log, lambda: job["stop"]))
+    else:
+        ok = run_job(T("登入"), lambda: crawler.login(platform, log, lambda: job["stop"]))
     return jsonify(ok=True) if ok else fail(T("正在{name}，請等它完成或先按「停止」", name=job["name"]))
 
 
@@ -231,8 +235,13 @@ def start():
         n = db.cleanup(cfg["keep_days"])
         if n:
             log(T("已自動刪除 {n} 條超過 {d} 天的舊資料。", n=n, d=cfg["keep_days"]))
-        crawler.Runner(platform, ai, days, regions, target, seeds, bool(b.get("xhs_local")),
-                       cfg.get("min_comments", 3), log, lambda: job["stop"]).run()
+        if platform == "channels":
+            import channels
+            R = channels.ChannelsRunner
+        else:
+            R = crawler.Runner
+        R(platform, ai, days, regions, target, seeds, bool(b.get("xhs_local")),
+          cfg.get("min_comments", 3), log, lambda: job["stop"]).run()
     ok = run_job(T("找客戶"), task)
     return jsonify(ok=True) if ok else fail(T("正在{name}，請等它完成或先按「停止」", name=job["name"]))
 
@@ -377,6 +386,12 @@ def free_port(start=5000):
 
 if __name__ == "__main__":
     disable_quick_edit()
+    if os.name == "nt":
+        try:   # 按真實像素計算座標（視頻號功能要用），螢幕縮放 125%/150% 也不會點歪
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
     db.init()
     port = free_port()
     url = f"http://127.0.0.1:{port}"

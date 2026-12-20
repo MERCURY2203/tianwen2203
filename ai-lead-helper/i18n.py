@@ -233,6 +233,35 @@ TR = {
     "6. 名單包含他人的個人信息，只用於本次跟進，請勿轉發或外傳，用完請刪除。":
         ("6. This list contains personal information. Use it only for this follow-up, do not forward or share it, and delete it afterwards.",
          "6. このリストには個人情報が含まれます。今回のフォローにのみ使用し、転送・共有せず、使用後は削除してください。"),
+    '視頻號': ('WeChat Channels', 'WeChat チャンネル'),
+    '微信視窗被關閉，已停止。': ('The WeChat window was closed. Stopped.', 'WeChat のウィンドウが閉じられたため停止しました。'),
+    '今天已看了 {n} 個視頻號視頻，達到每天上限。為了保護你的微信號，請明天再繼續。': ('Already viewed {n} Channels videos today — the daily limit. To protect your WeChat account, please continue tomorrow.', '今日はすでに {n} 本のチャンネル動画を見て、1 日の上限に達しました。WeChat アカウント保護のため、続きは明日にしてください。'),
+    '在畫面上找不到這個視頻，跳過': ("Couldn't find this video on screen, skipping", '画面上でこの動画が見つからないため、スキップします'),
+    '好的，評論本來就會顯示。正在試讀評論…': ('OK, comments show by default. Trying to read them…', '了解しました。コメントは最初から表示されます。試しに読み取っています…'),
+    '已找到微信視窗，識別到 {n} 行文字。': ('Found the WeChat window and recognized {n} lines of text.', 'WeChat のウィンドウを見つけ、{n} 行の文字を認識しました。'),
+    '已接管視頻號視窗。運行時請不要動滑鼠；要緊急停止，把滑鼠移到螢幕左上角。今天還可以看 {n} 個視頻。': ("Now controlling the Channels window. Don't touch the mouse while it runs; to stop immediately, move the mouse to the top-left corner of the screen. {n} more videos allowed today.", 'チャンネルのウィンドウを操作中です。実行中はマウスに触らないでください。緊急停止するには、マウスを画面の左上隅へ移動します。今日はあと {n} 本見られます。'),
+    '已記下搜索框位置。': ('Search box position saved.', '検索ボックスの位置を記録しました。'),
+    '已記下評論按鈕位置。正在試讀評論…': ('Comment button position saved. Trying to read comments…', 'コメントボタンの位置を記録しました。試しにコメントを読み取っています…'),
+    '已連續看了 {n} 個視頻，休息 {sec} 秒，保護微信號…': ('Viewed {n} videos in a row; resting {sec} seconds to protect your WeChat account…', '{n} 本続けて見たので、WeChat アカウント保護のため {sec} 秒休憩します…'),
+    '微信提示「{w}」。為了你的微信號安全，已自動停止，建議今天不要再跑視頻號。': ('WeChat showed “{w}”. Stopped automatically to keep your WeChat account safe; better not to run Channels again today.', 'WeChat に「{w}」と表示されました。アカウント保護のため自動停止しました。今日はチャンネルをもう実行しないことをおすすめします。'),
+    '找不到視頻號的搜索框：請按「視頻號自檢」，在第 1 步記下搜索框位置。': ("Can't find the Channels search box. Press “Channels self-check” and record the search box in step 1.", 'チャンネルの検索ボックスが見つかりません。「チャンネル自己チェック」を押し、ステップ 1 で検索ボックスの位置を記録してください。'),
+    '找不到電腦版微信的視窗。請先打開微信 → 發現 → 視頻號，再按一次「視頻號自檢」。': ("Can't find the WeChat desktop window. Open WeChat → Discover → Channels first, then press “Channels self-check” again.", 'PC 版 WeChat のウィンドウが見つかりません。WeChat →「発見」→「チャンネル」を開いてから、もう一度「チャンネル自己チェック」を押してください。'),
+    '提示：這次讀到的視頻號評論都沒有顯示地區，地區篩選沒有生效，只能靠 AI 判斷。': ('Note: none of the Channels comments read this time showed a region, so the region filter had no effect; only the AI could judge it.', '注意：今回読んだチャンネルのコメントには地域の表示がなく、地域フィルターは効きませんでした。AI の判断のみです。'),
+    '文字識別不可用': ('Text recognition unavailable', '文字認識が使えません'),
+    '文字識別組件載入失敗：{err}。請關閉程序，重新雙擊「啟動.bat」安裝。': ('Failed to load text recognition: {err}. Close the program and double-click “啟動.bat” again to install it.', '文字認識の読み込みに失敗しました：{err}。プログラムを閉じ、「啟動.bat」をもう一度ダブルクリックしてインストールしてください。'),
+    '正在準備文字識別（第一次約需 10 秒）…': ('Preparing text recognition (about 10 seconds the first time)…', '文字認識を準備中です（初回は約 10 秒）…'),
+    '沒有按 F8，跳過這一步（程序會自己找搜索框）。': ("F8 wasn't pressed; skipping this step (the program will look for the search box itself).", 'F8 が押されなかったため、この手順をスキップします（検索ボックスは自動で探します）。'),
+    '沒有按鍵，跳過這一步。': ('No key pressed; skipping this step.', 'キーが押されなかったため、この手順をスキップします。'),
+    '沒認出評論。請把「視頻號調試」資料夾裡最新的兩張圖片和 .txt 檔發到和 Claude 的對話裡，以便按你的畫面調整程序。': ('No comments recognized. Please send the newest two images and .txt files from the “視頻號調試” folder in your chat with Claude so the program can be adjusted to your screen.', 'コメントを認識できませんでした。「視頻號調試」フォルダの最新の画像 2 枚と .txt ファイルを Claude との会話に送ってください。画面に合わせてプログラムを調整します。'),
+    '滑鼠移到了螢幕角落，已緊急停止。': ('The mouse was moved to a screen corner — emergency stop.', 'マウスが画面の隅に移動されたため、緊急停止しました。'),
+    '發現你在用滑鼠，已暫停。停手 8 秒後自動繼續（按「停止」可結束）。': ("You're using the mouse, so it paused. It continues after 8 seconds without movement (press “Stop” to end).", 'マウス操作を検知したため一時停止しました。8 秒間操作がなければ再開します（終了するには「停止」）。'),
+    '第 1 步：請把滑鼠移到視頻號的「搜索框」上（不用點），然後按鍵盤 F8。（60 秒內）': ("Step 1: move the mouse over the Channels search box (don't click), then press F8 on the keyboard. (within 60 seconds)", 'ステップ 1：マウスをチャンネルの検索ボックスの上に置き（クリック不要）、キーボードの F8 を押してください。（60 秒以内）'),
+    '第 2 步：請你自己搜索任意詞，點開一個視頻，讓評論顯示出來。如果評論要點按鈕才出現，把滑鼠移到那個按鈕上按 F8；評論本來就顯示的話按 F9。（2 分鐘內）': ('Step 2: search any word yourself, open a video and get the comments to show. If a button has to be clicked for comments, put the mouse over that button and press F8; if comments already show, press F9. (within 2 minutes)', 'ステップ 2：自分で好きな言葉を検索して動画を開き、コメントを表示させてください。コメントを出すのにボタンが必要なら、そのボタンにマウスを置いて F8、最初から表示されるなら F9 を押してください。（2 分以内）'),
+    '繼續。': ('Resuming.', '再開します。'),
+    '自檢完成。可以按「開始找客戶」了。運行時請不要動滑鼠；要緊急停止，把滑鼠移到螢幕左上角。': ("Self-check done. You can press “Start finding customers” now. Don't touch the mouse while it runs; to stop immediately, move the mouse to the top-left corner.", '自己チェック完了。「顧客探しを開始」を押せます。実行中はマウスに触らないでください。緊急停止はマウスを画面左上隅へ。'),
+    '視頻號功能需要 Windows 電腦版微信：{err}': ('The Channels feature needs WeChat for Windows: {err}', 'チャンネル機能には Windows 版 WeChat が必要です：{err}'),
+    '視頻號自檢': ('Channels self-check', 'チャンネル自己チェック'),
+    '這個畫面讀到 {n} 條評論。': ('Read {n} comments on this screen.', 'この画面で {n} 件のコメントを読み取りました。'),
 }
 
 # ---------------- 界面頁面 ----------------
@@ -413,6 +442,10 @@ UI = {
     "全部": ("All", "すべて"),
     "平台": ("Platform", "プラットフォーム"),
     "語言": ("Language", "言語"),
+    '視頻號': ('WeChat Channels', 'WeChat チャンネル'),
+    '視頻號自檢': ('Channels self-check', 'チャンネル自己チェック'),
+    '視頻號沒有網頁版：請先打開電腦版微信 → 發現 → 視頻號，讓視窗保持打開。第一次使用請按「視頻號自檢」，按運行記錄的提示做兩步。運行時程序會操作你的滑鼠，請不要動電腦；要緊急停止，把滑鼠移到螢幕左上角。為保護微信號，每天最多看 60 個視頻，每看 8 個會休息一下。': ("Channels has no web version: open WeChat for Windows → Discover → Channels and keep that window open. The first time, press “Channels self-check” and follow the two steps in the run log. While running, the program controls your mouse, so don't use the computer; to stop immediately, move the mouse to the top-left corner of the screen. To protect your WeChat account, it views at most 60 videos a day and rests after every 8.", 'チャンネルには Web 版がありません。PC 版 WeChat →「発見」→「チャンネル」を開き、ウィンドウを開いたままにしてください。初回は「チャンネル自己チェック」を押し、実行ログの指示に従って 2 つの手順を行ってください。実行中はプログラムがマウスを操作するので、パソコンに触らないでください。緊急停止はマウスを画面左上隅へ。WeChat アカウント保護のため、1 日最大 60 本、8 本ごとに休憩します。'),
+    '請看下方運行記錄，按提示操作': ('See the run log below and follow the prompts', '下の実行ログを見て、指示に従ってください'),
 }
 
 # 簡單自檢：翻譯裡的 {變數} 要和原文一致
